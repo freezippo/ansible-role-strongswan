@@ -201,23 +201,12 @@ strongswan_swanctl_settings:
     strongswan_upload_cert: true
 ```
 
-## Local CI Testing
-
-To test the role locally against multiple distributions, use the provided CI script:
-
-```bash
-# Make sure Docker is running first
-./scripts/ci.sh
-```
-
-This script will test the role against:
-- CentOS 9 and 10
-- Ubuntu 22.04 (jammy), and 24.04 (noble)
-- Debian 12 (bookworm), and 13 (trixie)
-
 ## GitHub Actions
 
-The role is automatically tested using GitHub Actions on every push and pull request. The workflow tests the role against the same distributions as the local CI script.
+The role is automatically tested using GitHub Actions on every push and pull request against:
+- Rocky Linux 9 and 10
+- Ubuntu 22.04 (jammy) and 24.04 (noble)
+- Debian 12 (bookworm) and 13 (trixie)
 
 #### Todo
 
