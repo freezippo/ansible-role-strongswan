@@ -26,6 +26,12 @@ This role uses a [swanctl.conf-style syntax](https://wiki.strongswan.org/project
 - `strongswan_download_cert`: [optional, default `false`]: Download StrongSwan certificate from server host. Should be used with `strongswan_letsencrypt_enable` = `true`
 - `strongswan_upload_cert`: [optional, default `false`]: Upload StrongSwan certificate to clients. Should be used with `strongswan_letsencrypt_enable` = `true`
 
+##### Installation Options
+
+- `strongswan_install_from_source`: [optional, default `false`]: Install strongSwan from distribution packages. Set to `true` to build from source.
+- `strongswan_from_source_version`: [optional, default `5.9.2`]: Version to install when building from source.
+- `skip_apparmor_selinux`: [optional, default `false`]: Skip AppArmor and SELinux configuration tasks.
+
 ## Dependencies
 
 ### Ansible Collections
@@ -120,6 +126,35 @@ strongswan_swanctl_settings:
       id: carol
       secret: Ar3etTnp
 ```
+
+## Variables Reference
+
+### Core Settings
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `strongswan_swanctl_settings` | Yes | - | swanctl.conf configuration (dictionary) |
+| `strongswan_install_from_source` | No | `false` | Install from source vs distro packages |
+| `strongswan_from_source_version` | No | `5.9.2` | Version when building from source |
+
+### Server/Client Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `strongswan_client` | No | `false` | Install as client vs server |
+| `strongswan_letsencrypt_enable` | No | `false` | Use Let's Encrypt certificates |
+| `strongswan_firewalld_enable` | No | `false` | Configure firewalld rules |
+| `strongswan_download_cert` | No | `false` | Download certs from server |
+| `strongswan_upload_cert` | No | `false` | Upload certs to clients |
+
+### Advanced Options
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `strongswan_swanctl_config_dir` | No | `/etc/swanctl/conf.d` | swanctl config directory |
+| `strongswan_swanctl_config_file` | No | `{{ strongswan_swanctl_config_dir }}/swanctl.conf` | Config file path |
+| `strongswan_dir` | No | `/etc/strongswan.d` | Installation directory |
+| `skip_apparmor_selinux` | No | `false` | Skip security policy configuration |
 
 ## Playbook Examples
 
