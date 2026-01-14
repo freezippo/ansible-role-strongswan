@@ -1,4 +1,20 @@
 ---
+- name: Ensure strongSwan system group exists
+  group:
+    name: strongswan
+    system: yes
+    state: present
+
+- name: Ensure strongSwan system user exists
+  user:
+    name: strongswan
+    group: strongswan
+    system: yes
+    shell: /usr/sbin/nologin
+    home: /var/lib/strongswan
+    create_home: no
+    state: present
+
 - name: Install StrongSwan from source
   when: strongswan_install_from_source | bool
   block:
@@ -24,45 +40,12 @@
         - make
         - make install
 
-    - name: Create group for strongswan
-      group:
-        name: "{{ strongswan_grp }}"
-        system: yes
-        gid: 88
-
-    - name: Create user for strongswan
-      user:
-        name: "{{ strongswan_usr }}"
-        #    home: "{{ strongswan_lib_dir }}"
-        comment: "strongSwan IPsec IKEv1/IKEv2 daemon user"
-        group: strongswan
-        system: yes
-        uid: 88
-        shell: /bin/false
-      changed_when: false
-
     - name: Flush handlers to ensure installation completes
       meta: flush_handlers
 
 - name: Install StrongSwan from packages
   when: not strongswan_install_from_source | bool
   block:
-    - name: Create group for strongswan
-      group:
-        name: "{{ strongswan_grp }}"
-        system: yes
-        gid: 88
-
-    - name: Create user for strongswan
-      user:
-        name: "{{ strongswan_usr }}"
-        comment: "strongSwan IPsec IKEv1/IKEv2 daemon user"
-        group: strongswan
-        system: yes
-        uid: 88
-        shell: /bin/false
-      changed_when: false
-
     - name: Install strongswan packages for Debian/Ubuntu
       package:
         name:
