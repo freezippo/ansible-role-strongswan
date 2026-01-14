@@ -2,7 +2,10 @@
 strongswan_install_from_source: false
 strongswan_from_source_version: 5.9.2
 
-strongswan_letsencrypt_enable: true
+# strongSwan installation directory (detected per OS)
+strongswan_dir: "/etc/strongswan.d"
+
+strongswan_letsencrypt_enable: false
 strongswan_generate_pki: false
 strongswan_firewalld_enable: false
 strongswan_client: false
@@ -12,9 +15,10 @@ strongswan_upload_cert: false
 
 strongswan_swanctl_root_dir: "/etc/swanctl"
 strongswan_swanctl_config_dir: "/etc/swanctl/conf.d"
-strongswan_swanctl_svc: "strongswan.service"
-strongswan_conf_file: "/etc/strongswan.d/01-strongswan.conf"
+# Use a variable that will be set in tasks based on OS family
+strongswan_conf_file: "{{ strongswan_dir }}/01-strongswan.conf"
 strongswan_swanctl_config_file: "{{ strongswan_swanctl_config_dir }}/swanctl.conf"
+strongswan_swanctl_svc: "strongswan.service"
 
 strongswan_settings:
   swanctl:
