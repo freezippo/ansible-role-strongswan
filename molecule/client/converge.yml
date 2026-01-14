@@ -1,0 +1,46 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+  vars:
+    strongswan_client: true
+    strongswan_letsencrypt_enable: false
+    strongswan_swanctl_settings:
+      connections:
+        home:
+          encap: yes
+          vips: 0.0.0.0
+          remote_addrs: moon.strongswan.org
+          version: 2
+          children:
+            home:
+              remote_ts: 0.0.0.0/0,::/0
+              start_action: none
+          local:
+            auth: eap-aka
+            eap_id: carol
+          remote:
+            auth: pubkey
+            id: moon.strongswan.org
+      secrets:
+        eap-carol:
+          id: carol
+          secret: Ar3etTnp
+
+    _system_packages:
+      default: []
+      Debian:
+        - cron
+      RedHat:
+        - cronie
+    system_packages: "{{ _system_packages['default'] + _system_packages[ansible_os_family] }}"
+
+  pre_tasks:
+    - name: Install system packages.
+      action: >
+        {{ ansible_pkg_mgr }} name={{ system_packages }} state=present update_cache=yes
+      when: strongswan_letsencrypt_enable | bool
+
+    - name: "Include freezippo.strongswan role"
+      include_role:
+        name: "freezippo.strongswan"

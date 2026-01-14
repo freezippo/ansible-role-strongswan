@@ -1,0 +1,117 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+
+  tasks:
+    - name: Set Debian/Ubuntu specific facts
+      set_fact:
+        vici_socket_path: "/run/charon.vici"
+        strongswan_config_path: "/etc/strongswan.d"
+      when: ansible_os_family == 'Debian'
+
+    - name: Set RedHat/CentOS specific facts
+      set_fact:
+        vici_socket_path: "/run/strongswan/charon.vici"
+        strongswan_config_path: "/etc/strongswan/strongswan.d"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Verify StrongSwan service is running
+      systemd:
+        name: strongswan.service
+      register: strongswan_service_status
+      failed_when: strongswan_service_status.status.ActiveState != 'active'
+
+    - name: Check strongswan package is installed
+      package_facts:
+        manager: auto
+      register: package_facts
+
+    - name: Verify strongswan package installed
+      assert:
+        that:
+          - "'strongswan' in ansible_facts.packages"
+        fail_msg: "StrongSwan package is not installed"
+
+    - name: View connections
+      command: swanctl --list-conns
+      changed_when: false
+      register: swanctl_conns
+
+    - name: Display connections
+      debug:
+        msg: "{{ swanctl_conns.stdout }}"
+
+    - name: Check if strongswan base directory exists
+      stat:
+        path: "{{ '/etc/strongswan' if ansible_os_family == 'RedHat' else '/etc/strongswan.d' }}"
+      register: strongswan_config_dir
+
+    - name: Verify strongswan base directory
+      assert:
+        that:
+          - strongswan_config_dir.stat.exists
+        fail_msg: "StrongSwan base directory does not exist"
+
+    - name: Check if swanctl configuration directory exists
+      stat:
+        path: /etc/swanctl/conf.d
+      register: swanctl_config_dir
+
+    - name: Verify swanctl config directory
+      assert:
+        that:
+          - swanctl_config_dir.stat.exists
+          - swanctl_config_dir.stat.isdir
+        fail_msg: "swanctl configuration directory does not exist"
+
+    - name: Check strongswan.conf file
+      stat:
+        path: "{{ strongswan_config_path }}/01-strongswan.conf"
+      register: strongswan_conf_file
+
+    - name: Verify strongswan.conf exists
+      assert:
+        that:
+          - strongswan_conf_file.stat.exists
+          - strongswan_conf_file.stat.isreg
+        fail_msg: "strongswan.conf file does not exist"
+
+    - name: Verify strongswan user exists
+      user:
+        name: strongswan
+        state: present
+      check_mode: yes
+      register: strongswan_user_check
+      failed_when: strongswan_user_check.changed
+
+    - name: Verify strongswan group exists
+      group:
+        name: strongswan
+        state: present
+      check_mode: yes
+      register: strongswan_group_check
+      failed_when: strongswan_group_check.changed
+
+    - name: Check charon-systemd process
+      command: pgrep -f charon-systemd
+      changed_when: false
+      failed_when: false
+      register: charon_process
+
+    - name: Verify charon daemon is running
+      assert:
+        that:
+          - charon_process.rc == 0
+        fail_msg: "charon-systemd process is not running"
+
+    - name: Verify strongswan socket exists
+      stat:
+        path: "{{ vici_socket_path }}"
+      register: strongswan_socket
+
+    - name: Verify vici socket exists
+      assert:
+        that:
+          - strongswan_socket.stat.exists
+        fail_msg: "StrongSwan vici socket does not exist"

@@ -1,0 +1,40 @@
+---
+dependency:
+  name: galaxy
+lint: |
+  set -e
+  python3 -m pip install -U pip yamllint ansible-lint
+  yamllint .
+  ansible-lint .
+driver:
+  name: docker
+platforms:
+  - name: ansible-role-${ROLE_NAME:-strongswan}-custom-${MOLECULE_DISTRO:-ubuntu}-${MOLECULE_DISTRO_TAG:-focal}
+    image: "hybridadmin/ansible-${MOLECULE_DISTRO:-ubuntu}:${MOLECULE_DISTRO_TAG:-focal}"
+    command: /usr/sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+    privileged: true
+    cgroupns_mode: host
+    pre_build_image: true
+    override_command: false
+provisioner:
+  name: ansible
+  log: true
+  options:
+    v: true
+  config_options:
+    defaults:
+      callback_whitelist: profile_tasks
+      stdout_callback: yaml
+      bin_ansible_callbacks: yes
+      verbosity: 1
+      remote_tmp: /tmp/.ansible
+      allow_world_readable_tmpfiles: true
+      gathering: explicit
+  env:
+    ANSIBLE_REMOTE_TEMP: /tmp/.ansible
+    ANSIBLE_PIPELINING: "True"
+verifier:
+  name: ansible
+  enabled: true
