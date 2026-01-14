@@ -1,30 +1,31 @@
 ---
-- name: reboot
+- name: Reboot
   import_tasks: reboot.yml
 
-- name: swanctl restart
+- name: Swanctl restart
   systemd:
     name: "{{ strongswan_swanctl_svc }}"
     state: restarted
 
-- name: sysctl reload
+- name: Sysctl reload
   command: sysctl -p "{{ sysctl_conf_file }}"
+  changed_when: false
 
-- name: configure
+- name: Configure
   command: ./configure {{ strongswan_build_cmd }}
   args:
     chdir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
     creates: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}/Makefile"
 
-- name: make
-  make:
+- name: Make
+  community.general.make:
     chdir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
 
-- name: make install
-  make:
+- name: Make install
+  community.general.make:
     chdir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
     target: install
 
-- name: systemctl daemon-reload
+- name: Systemctl daemon-reload
   systemd:
     daemon_reload: yes
