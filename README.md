@@ -1,12 +1,12 @@
 ## StrongSwan role
 
-[![CI](https://github.com/hybridadmin/ansible-role-strongswan/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/hybridadmin/ansible-role-strongswan/actions/workflows/build.yml)
+[![CI](https://github.com/freezippo/ansible-role-strongswan/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/freezippo/ansible-role-strongswan/actions/workflows/build.yml)
 
 Tested on:
 
-- Ubuntu 18.04 and 20.04
-- CentOS 7 and 8
-- Debian 9 and 10
+- Ubuntu 22.04, and 24.04
+- CentOS 9, and 10
+- Debian 12 (bookworm), and 13 (trixie)
 
 This role uses a [swanctl.conf-style syntax](https://wiki.strongswan.org/projects/strongswan/wiki/Swanctlconf) (referencing sections, since 5.7.0).
 
@@ -27,6 +27,21 @@ This role uses a [swanctl.conf-style syntax](https://wiki.strongswan.org/project
 - `strongswan_upload_cert`: [optional, default `false`]: Upload StrongSwan certificate to clients. Should be used with `strongswan_letsencrypt_enable` = `true`
 
 ## Dependencies
+
+### Ansible Collections
+
+This role requires the following Ansible collections:
+
+- `community.general` (>= 3.0.0)
+- `ansible.posix` (>= 1.3.0)
+
+Install with:
+
+```bash
+ansible-galaxy collection install -r collections/requirements.yml
+```
+
+### Ansible Roles
 
 - geerlingguy.certbot
 
@@ -115,7 +130,7 @@ strongswan_swanctl_settings:
   vars:
     strongswan_letsencrypt_enable: false
   roles:
-    - serverbee.strongswan
+    - freezippo.strongswan
 ```
 
 ### StrongSwan server with Letsencrypt certificates playbook:
@@ -129,7 +144,7 @@ strongswan_swanctl_settings:
         domains:
           - vpn.example.com
   roles:
-    - serverbee.strongswan
+    - freezippo.strongswan
 ```
 
 ### StrongSwan clients playbook:
@@ -138,7 +153,7 @@ strongswan_swanctl_settings:
 - hosts:
     - server
   roles:
-    - serverbee.strongswan
+    - freezippo.strongswan
   vars:
     strongswan_client: true
     strongswan_download_cert: true
@@ -146,10 +161,28 @@ strongswan_swanctl_settings:
 - hosts:
     - clients
   roles:
-    - serverbee.strongswan
+    - freezippo.strongswan
   vars:
     strongswan_upload_cert: true
 ```
+
+## Local CI Testing
+
+To test the role locally against multiple distributions, use the provided CI script:
+
+```bash
+# Make sure Docker is running first
+./scripts/ci.sh
+```
+
+This script will test the role against:
+- CentOS 9 and 10
+- Ubuntu 22.04 (jammy), and 24.04 (noble)
+- Debian 12 (bookworm), and 13 (trixie)
+
+## GitHub Actions
+
+The role is automatically tested using GitHub Actions on every push and pull request. The workflow tests the role against the same distributions as the local CI script.
 
 #### Todo
 
@@ -161,5 +194,6 @@ BSD 2-clause "Simplified" license
 
 #### Authors Information
 
-Vitaly Yakovenko  
-hybridadmin
+Vitaly Yakovenko
+Hybridadmin
+freezippo
