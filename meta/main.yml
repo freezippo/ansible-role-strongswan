@@ -1,27 +1,27 @@
 ---
-#dependencies:
-#  - { role: geerlingguy.certbot, when: strongswan_letsencrypt_enable and not strongswan_client }
+# dependencies:
+#   - { role: geerlingguy.certbot, when: strongswan_letsencrypt_enable and not strongswan_client }
 
 galaxy_info:
   role_name: strongswan
-  author: "mr-yaky, hybridadmin"
+  author: "freezippo"
   description: Role to configure a strongSwan IPSec VPN server.
   company: "N/A"
   license: "license (BSD, MIT)"
-  min_ansible_version: 2.9
+  min_ansible_version: "2.9"
   platforms:
     - name: Ubuntu
       versions:
-        - bionic
-        - focal
+        - jammy
+        - noble
     - name: Debian
       versions:
-        - stretch
-        - buster
+        - bookworm
+        - trixie
     - name: EL
       versions:
-        - 7
-        - 8
+        - "9"
+        - "10"
   galaxy_tags:
     - vpn
     - ipsec
