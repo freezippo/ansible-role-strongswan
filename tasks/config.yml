@@ -1,24 +1,50 @@
 ---
-- block:
+- name: Configure SELinux for RedHat systems
+  when: ansible_os_family == "RedHat" and not skip_apparmor_selinux
+  block:
     - name: Change to permissive value for SELinux
-      selinux:
+      ansible.posix.selinux:
         policy: targeted
         state: permissive
       notify:
         - reboot
 
-  when: ansible_os_family == "RedHat" and not skip_apparmor_selinux
+- name: Configure AppArmor for Debian systems
+  when: ansible_os_family == "Debian" and not skip_apparmor_selinux
+  block:
+    - name: Check if AppArmor charon profile exists
+      stat:
+        path: /etc/apparmor.d/usr.lib.ipsec.charon
+      register: apparmor_charon_profile
 
-- block:
-    - name: apparmor | apply charon fix
+    - name: Check if AppArmor stroke profile exists
+      stat:
+        path: /etc/apparmor.d/usr.lib.ipsec.stroke
+      register: apparmor_stroke_profile
+
+    - name: Apparmor | apply charon fix
       command: apparmor_parser -R /etc/apparmor.d/usr.lib.ipsec.charon
       changed_when: false
+      when: apparmor_charon_profile.stat.exists | default(false)
 
-    - name: apparmor | apply stroke fix
+    - name: Apparmor | apply stroke fix
       command: apparmor_parser -R /etc/apparmor.d/usr.lib.ipsec.stroke
       changed_when: false
+      when: apparmor_stroke_profile.stat.exists | default(false)
 
-  when: ansible_os_family == "Debian" and not skip_apparmor_selinux
+- name: Create swanctl directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ strongswan_swanctl_root_dir }}"
+    - "{{ strongswan_swanctl_config_dir }}"
+    - "{{ strongswan_swanctl_root_dir }}/x509"
+    - "{{ strongswan_swanctl_root_dir }}/x509ca"
+    - "{{ strongswan_swanctl_root_dir }}/private"
 
 - name: Configure Strongswan strongswan.conf
   template:
@@ -26,7 +52,7 @@
     dest: "{{ strongswan_conf_file }}"
     owner: root
     group: root
-    mode: 0644
+    mode: '0644'
   when: strongswan_settings is defined
 
 - name: Configure Strongswan swanctl.conf
@@ -35,7 +61,7 @@
     dest: "{{ strongswan_swanctl_config_file }}"
     owner: root
     group: root
-    mode: 0644
+    mode: '0644'
   notify:
     - swanctl restart
 
@@ -45,7 +71,7 @@
     dest: "{{ sysctl_conf_file }}"
     owner: root
     group: root
-    mode: 0644
+    mode: '0644'
   notify:
     - sysctl reload
   when: sysctl_tune|bool
@@ -63,6 +89,7 @@
   shell: |
     /usr/sbin/iptables -t nat -D POSTROUTING -m policy --pol ipsec --dir out -j ACCEPT
     /usr/sbin/iptables -t nat -I POSTROUTING -m policy --pol ipsec --dir out -j ACCEPT
+  changed_when: false
   when:
     - not strongswan_client
     - iptables_nat_fix
