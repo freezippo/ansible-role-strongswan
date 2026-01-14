@@ -201,7 +201,28 @@ strongswan_swanctl_settings:
     strongswan_upload_cert: true
 ```
 
-## GitHub Actions
+## Testing
+
+### Local Testing with Molecule
+
+Test the role locally using the provided test script:
+
+```bash
+# Test default scenario
+./test-local.sh
+
+# Test specific scenario
+./test-local.sh client
+./test-local.sh custom
+```
+
+Requirements:
+- Docker must be running
+- Molecule and molecule-docker installed: `pip install molecule molecule-docker`
+
+The script runs a complete test cycle: syntax check, create instance, converge, idempotence test, verify, and cleanup.
+
+### GitHub Actions
 
 The role is automatically tested using GitHub Actions on every push and pull request against:
 - Rocky Linux 9 and 10
