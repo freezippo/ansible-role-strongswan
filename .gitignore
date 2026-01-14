@@ -4,3 +4,6 @@
 .tox
 *.*~
 .cache
+
+# Ansible runtime directories
+.ansible/
