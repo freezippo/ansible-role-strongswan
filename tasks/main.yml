@@ -1,17 +1,22 @@
 ---
-- include: install.yml
+- name: Include installation tasks
+  include_tasks: install.yml
   tags: strongswan-install
 
-- include: ssl-certs.yml
+- name: Include SSL certificates tasks
+  include_tasks: ssl-certs.yml
   tags: strongswan-install
 
-- include: download-cert.yml
+- name: Include download certificate tasks
+  include_tasks: download-cert.yml
   tags: strongswan-download-cert
   when: strongswan_client and strongswan_download_cert
 
-- include: upload-cert.yml
+- name: Include upload certificate tasks
+  include_tasks: upload-cert.yml
   tags: strongswan-upload-cert
   when: strongswan_client and strongswan_upload_cert
 
-- include: config.yml
+- name: Include configuration tasks
+  include_tasks: config.yml
   tags: strongswan-config
