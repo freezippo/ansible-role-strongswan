@@ -1,0 +1,7 @@
+---
+# Debian-specific variables for strongSwan
+strongswan_dir: "/etc/strongswan.d"
+strongswan_packages:
+  - strongswan
+  - strongswan-swanctl
+  - charon-systemd

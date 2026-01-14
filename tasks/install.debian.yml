@@ -1,0 +1,7 @@
+---
+- name: Install strongswan packages for Debian/Ubuntu
+  package:
+    name:
+      - charon-systemd
+    state: present
+    update_cache: yes

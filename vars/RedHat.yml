@@ -1,0 +1,5 @@
+---
+# RedHat-specific variables for strongSwan
+strongswan_dir: "/etc/strongswan/strongswan.d"
+strongswan_packages:
+  - strongswan
