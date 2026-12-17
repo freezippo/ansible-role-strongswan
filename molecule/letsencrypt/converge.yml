@@ -1,0 +1,15 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../shared/vars/server.yml
+  vars:
+    strongswan_letsencrypt_enable: true
+    strongswan_letsencrypt_domain: vpn.example.com
+    strongswan_test_server_id: vpn.example.com
+    certbot_auto_renew: false
+    certbot_create_if_missing: false
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"

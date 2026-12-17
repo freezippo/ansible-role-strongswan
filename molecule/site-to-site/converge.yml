@@ -1,0 +1,47 @@
+---
+# Each gateway needs the other one's address, so facts are gathered for both
+# before either is configured.
+- name: Gather the gateway addresses
+  hosts: all
+  gather_facts: true
+
+- name: Converge
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    s2s_local_ip: "{{ ansible_facts['default_ipv4']['address'] }}"
+    s2s_peer: "{{ groups[s2s_peer_group] | first }}"
+    s2s_peer_ip: "{{ hostvars[s2s_peer]['ansible_facts']['default_ipv4']['address'] }}"
+    strongswan_sysctl_tune: true
+    strongswan_sysctl_extra:
+      net.ipv4.conf.all.rp_filter: 2
+    strongswan_swanctl_settings:
+      connections:
+        site:
+          version: 2
+          local_addrs: "{{ s2s_local_ip }}"
+          remote_addrs: "{{ s2s_peer_ip }}"
+          proposals: aes256-sha256-modp2048
+          dpd_delay: 10s
+          local:
+            auth: psk
+            id: "{{ s2s_local_ip }}"
+          remote:
+            auth: psk
+            id: "{{ s2s_peer_ip }}"
+          children:
+            net:
+              local_ts: "{{ s2s_inside_net }}"
+              remote_ts: "{{ hostvars[s2s_peer]['s2s_inside_net'] }}"
+              esp_proposals: aes256-sha256-modp2048
+              # Brought up by the first packet, which is what verify.yml sends.
+              start_action: trap
+              dpd_action: restart
+      secrets:
+        ike-site:
+          id-local: "{{ s2s_local_ip }}"
+          id-peer: "{{ s2s_peer_ip }}"
+          secret: MoleculeTestOnly-DoNotUse
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"

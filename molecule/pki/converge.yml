@@ -1,0 +1,12 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../shared/vars/server.yml
+  vars:
+    strongswan_generate_pki: true
+    strongswan_test_server_id: "{{ ansible_facts['default_ipv4']['address'] }}"
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"

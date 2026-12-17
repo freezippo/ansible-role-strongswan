@@ -1,0 +1,100 @@
+---
+# Checks every scenario has in common. Included from each verify.yml.
+#
+# The paths are read from the role's own vars files instead of being repeated
+# here: the swanctl layout differs between Debian (/etc/swanctl), EL
+# (/etc/strongswan/swanctl) and a source build.
+- name: Load the role layout for this OS family
+  ansible.builtin.include_vars: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/vars/os-{{ ansible_facts['os_family'] }}.yml"
+
+- name: Load the source build layout
+  ansible.builtin.include_vars: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/vars/source.yml"
+  when: strongswan_install_from_source | default(false) | bool
+
+- name: Set layout facts
+  ansible.builtin.set_fact:
+    strongswan_dir: "{{ __strongswan_dir }}"
+    strongswan_swanctl_root_dir: "{{ __strongswan_swanctl_root_dir }}"
+    strongswan_swanctl_config_file: "{{ __strongswan_swanctl_root_dir }}/conf.d/swanctl.conf"
+    strongswan_conf_file: "{{ __strongswan_dir }}/01-strongswan.conf"
+
+- name: Read the strongswan service state
+  ansible.builtin.systemd:
+    name: strongswan.service
+  register: strongswan_service
+
+- name: Verify the strongswan service is running and enabled
+  ansible.builtin.assert:
+    that:
+      - strongswan_service.status.ActiveState == 'active'
+      - strongswan_service.status.UnitFileState == 'enabled'
+    fail_msg: "strongswan.service is {{ strongswan_service.status.ActiveState }}/{{ strongswan_service.status.UnitFileState }}"
+
+- name: Stat the managed files and directories
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ strongswan_conf_file }}"
+    - "{{ strongswan_swanctl_config_file }}"
+    - "{{ strongswan_swanctl_root_dir }}/private"
+    - "{{ strongswan_swanctl_root_dir }}/x509"
+    - "{{ strongswan_swanctl_root_dir }}/x509ca"
+  register: strongswan_paths
+
+- name: Verify the managed files and directories
+  ansible.builtin.assert:
+    that:
+      - strongswan_paths.results[0].stat.exists and strongswan_paths.results[0].stat.isreg
+      - strongswan_paths.results[1].stat.exists and strongswan_paths.results[1].stat.isreg
+      # swanctl.conf carries the secrets section.
+      - strongswan_paths.results[1].stat.mode == '0600'
+      - strongswan_paths.results[2].stat.isdir and strongswan_paths.results[2].stat.mode == '0700'
+      - strongswan_paths.results[3].stat.isdir
+      - strongswan_paths.results[4].stat.isdir
+    fail_msg: "strongSwan configuration layout is not what the role is expected to create"
+
+- name: Look up the strongswan user
+  ansible.builtin.getent:
+    database: passwd
+    key: strongswan
+
+- name: Look up the strongswan group
+  ansible.builtin.getent:
+    database: group
+    key: strongswan
+
+# Talks to the daemon over the vici socket, so it fails when charon is not
+# actually serving, whatever the unit state says.
+- name: Query the daemon over vici
+  ansible.builtin.command: swanctl --stats
+  changed_when: false
+
+- name: Read swanctl.conf
+  ansible.builtin.slurp:
+    path: "{{ strongswan_swanctl_config_file }}"
+  register: strongswan_swanctl_conf_raw
+
+- name: Read strongswan.conf
+  ansible.builtin.slurp:
+    path: "{{ strongswan_conf_file }}"
+  register: strongswan_conf_raw
+
+- name: List loaded connections
+  ansible.builtin.command: swanctl --list-conns
+  changed_when: false
+  register: swanctl_conns
+
+- name: List loaded pools
+  ansible.builtin.command: swanctl --list-pools
+  changed_when: false
+  register: swanctl_pools
+
+- name: List loaded certificates
+  ansible.builtin.command: swanctl --list-certs
+  changed_when: false
+  register: swanctl_certs
+
+- name: Decode the configuration files
+  ansible.builtin.set_fact:
+    swanctl_conf_text: "{{ strongswan_swanctl_conf_raw.content | b64decode }}"
+    strongswan_conf_text: "{{ strongswan_conf_raw.content | b64decode }}"

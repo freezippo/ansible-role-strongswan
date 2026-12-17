@@ -1,0 +1,30 @@
+---
+# Imported by every scenario's prepare.yml.
+- name: Prepare
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Wait for systemd to be ready
+      ansible.builtin.raw: systemctl is-system-running
+      register: __systemd_status
+      until:
+        - __systemd_status.stdout_lines | length > 0
+        - (__systemd_status.stdout_lines | last) in ['running', 'degraded']
+      retries: 30
+      delay: 1
+      changed_when: false
+      failed_when: false
+
+    - name: Ensure python is installed
+      ansible.builtin.raw: which python3 || (which apt-get && apt-get update && apt-get install -y python3) || (which dnf && dnf install -y python3)
+      changed_when: false
+
+    # Used by the verify playbooks to inspect certificates; the role itself
+    # does not need it.
+    - name: Ensure openssl is installed
+      ansible.builtin.raw: which openssl || (which apt-get && apt-get install -y openssl) || (which dnf && dnf install -y openssl)
+      changed_when: false
+
+    - name: Create ansible temp directory
+      ansible.builtin.raw: mkdir -p /tmp/.ansible && chmod 777 /tmp/.ansible
+      changed_when: false

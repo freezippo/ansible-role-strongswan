@@ -1,0 +1,55 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../shared/prepare.yml
+
+# The role configures strongSwan only. The XFRM interface and the route into
+# it belong to the network configuration of the gateway, so here they are
+# part of the test fixture.
+- name: Create the XFRM interface and the network to protect
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    s2s_peer_net: "{{ hostvars[groups[s2s_peer_group] | first]['s2s_inside_net'] }}"
+  tasks:
+    - name: Install the network tools used by the scenario
+      ansible.builtin.package:
+        name: "{{ ['iproute2', 'iputils-ping'] if ansible_facts['os_family'] == 'Debian' else ['iproute', 'iputils'] }}"
+        state: present
+        update_cache: true
+
+    - name: Read the current addresses and links
+      ansible.builtin.command: ip -o addr show
+      changed_when: false
+      register: s2s_addrs
+
+    - name: Add the inside address
+      ansible.builtin.command: ip addr add {{ s2s_inside_ip }}/32 dev lo
+      changed_when: true
+      when: s2s_inside_ip not in s2s_addrs.stdout
+
+    - name: Create the XFRM interface
+      ansible.builtin.command: >-
+        ip link add xfrm1 type xfrm
+        dev {{ ansible_facts['default_ipv4']['interface'] }} if_id 1
+      changed_when: true
+      when: "'xfrm1' not in s2s_addrs.stdout"
+      register: s2s_xfrm_link
+      failed_when: false
+
+    - name: Explain a missing kernel feature
+      ansible.builtin.assert:
+        that:
+          - s2s_xfrm_link is skipped or s2s_xfrm_link.rc == 0
+        fail_msg: >-
+          Could not create an XFRM interface ({{ s2s_xfrm_link.stderr | default('') }}).
+          The kernel of the container host has to provide xfrm_interface;
+          load it there with "modprobe xfrm_interface".
+
+    - name: Bring the XFRM interface up
+      ansible.builtin.command: ip link set xfrm1 up
+      changed_when: false
+
+    - name: Route the peer network into the tunnel
+      ansible.builtin.command: ip route replace {{ s2s_peer_net }} dev xfrm1
+      changed_when: false

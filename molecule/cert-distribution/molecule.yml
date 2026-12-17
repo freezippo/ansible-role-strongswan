@@ -1,0 +1,28 @@
+---
+platforms:
+  - name: strongswan-certdist-server-${MOLECULE_IMAGE:-debian13}
+    image: "freezippo/ansible-images:${MOLECULE_IMAGE:-debian13}"
+    command: /usr/sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    cgroupns_mode: host
+    pre_build_image: true
+    groups:
+      - servers
+  - name: strongswan-certdist-client-${MOLECULE_IMAGE:-debian13}
+    image: "freezippo/ansible-images:${MOLECULE_IMAGE:-debian13}"
+    command: /usr/sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    cgroupns_mode: host
+    pre_build_image: true
+    groups:
+      - clients
+provisioner:
+  inventory:
+    group_vars:
+      all:
+        # Controller side staging directory of download-cert / upload-cert.
+        strongswan_local_cert_dir: "${MOLECULE_EPHEMERAL_DIRECTORY}/certs"

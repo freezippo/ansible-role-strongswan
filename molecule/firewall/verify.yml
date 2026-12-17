@@ -1,0 +1,39 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Read the firewalld service state
+      ansible.builtin.systemd:
+        name: firewalld
+      register: firewalld_service
+
+    # --permanent on purpose: the role sets permanent and immediate, and only
+    # the permanent configuration survives a firewalld reload or a reboot.
+    - name: List permanently opened ports
+      ansible.builtin.command: firewall-cmd --permanent --list-ports
+      changed_when: false
+      register: firewall_ports
+
+    - name: List permanent rich rules
+      ansible.builtin.command: firewall-cmd --permanent --list-rich-rules
+      changed_when: false
+      register: firewall_rich_rules
+
+    - name: Query masquerading in the public zone
+      ansible.builtin.command: firewall-cmd --zone=public --query-masquerade
+      changed_when: false
+
+    - name: Verify the firewall rules
+      ansible.builtin.assert:
+        that:
+          - firewalld_service.status.ActiveState == 'active'
+          - "'500/udp' in firewall_ports.stdout"
+          - "'4500/udp' in firewall_ports.stdout"
+          - "'protocol value=\"esp\"' in firewall_rich_rules.stdout"
+          - "'protocol value=\"ah\"' in firewall_rich_rules.stdout"
+          - "'ikev2-eap' in swanctl_conns.stdout"

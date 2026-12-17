@@ -1,0 +1,52 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Stat the links into the swanctl directories
+      ansible.builtin.stat:
+        path: "{{ strongswan_swanctl_root_dir }}/{{ item }}"
+      loop:
+        - x509ca/ca-cert.pem
+        - x509/cert.pem
+        - private/server-key.pem
+      register: pki_links
+
+    - name: Stat the generated private keys
+      ansible.builtin.stat:
+        path: "{{ ansible_facts['user_dir'] }}/pki/private/{{ item }}"
+      loop:
+        - ca-key.pem
+        - server-key.pem
+      register: pki_keys
+
+    - name: Read the CA certificate
+      ansible.builtin.command: openssl x509 -in {{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem -noout -subject
+      changed_when: false
+      register: pki_ca_cert
+
+    - name: Read the server certificate
+      ansible.builtin.command: openssl x509 -in {{ strongswan_swanctl_root_dir }}/x509/cert.pem -noout -text
+      changed_when: false
+      register: pki_server_cert
+
+    - name: Verify the server certificate chains to the CA
+      ansible.builtin.command: >-
+        openssl verify -CAfile {{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem
+        {{ strongswan_swanctl_root_dir }}/x509/cert.pem
+      changed_when: false
+
+    - name: Verify the generated PKI
+      ansible.builtin.assert:
+        that:
+          - pki_links.results | map(attribute='stat.islnk') | min
+          - pki_keys.results | map(attribute='stat.mode') | unique == ['0600']
+          - "'VPN root CA' in pki_ca_cert.stdout"
+          - ansible_facts['default_ipv4']['address'] in pki_server_cert.stdout
+          - "'TLS Web Server Authentication' in pki_server_cert.stdout"
+          - "'VPN root CA' in swanctl_certs.stdout"
+          - "'has private key' in swanctl_certs.stdout"

@@ -1,0 +1,46 @@
+---
+# The certificates travel server -> controller -> client through the role's
+# own download-cert / upload-cert tasks, so the server play has to run first.
+- name: Configure the strongSwan server and download its certificates
+  hosts: servers
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../shared/vars/server.yml
+  vars:
+    strongswan_generate_pki: true
+    strongswan_download_cert: true
+    strongswan_test_server_id: server.example.com
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+
+- name: Configure the strongSwan client and upload the certificates
+  hosts: clients
+  gather_facts: true
+  become: true
+  vars:
+    strongswan_client: true
+    strongswan_upload_cert: true
+    strongswan_swanctl_settings:
+      connections:
+        home:
+          encap: true
+          vips: 0.0.0.0
+          remote_addrs: "{{ groups['servers'] | first }}"
+          version: 2
+          children:
+            home:
+              remote_ts: 0.0.0.0/0,::/0
+              start_action: none
+          local:
+            auth: eap
+            eap_id: user
+          remote:
+            auth: pubkey
+            id: server.example.com
+      secrets:
+        eap-client:
+          id: user
+          secret: MoleculeTestOnly-DoNotUse
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"

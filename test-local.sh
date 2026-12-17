@@ -1,64 +1,78 @@
 #!/bin/bash
-# Local testing script for strongSwan Ansible role using Molecule
+# Run the molecule scenarios locally.
+#
+#   ./test-local.sh                      all scenarios on the default images
+#   ./test-local.sh default pki          only the named scenarios
+#   MOLECULE_IMAGE=centos9 ./test-local.sh default
+#
+# MOLECULE_IMAGE is a tag of freezippo/ansible-images: debian12, debian13,
+# ubuntu-2204, ubuntu-2404, centos9, centos10. Every scenario defaults to
+# debian13 except firewall, which defaults to centos9.
+#
+# site-to-site-xfrm is not part of the default list: it needs XFRM interface
+# support in the kernel of the container host, which OrbStack lacks. Run it
+# by name against a host that has it (a podman machine, for example, after
+# "podman machine ssh sudo modprobe xfrm_interface").
 
-set -e
+set -u
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+cd "$(dirname "$0")" || exit 1
 
-# Function to print colored output
-print_info() {
-    echo -e "${GREEN}[INFO]${NC} $1"
-}
+ALL_SCENARIOS=(default client custom pki letsencrypt cert-distribution site-to-site firewall source-install)
 
-print_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
+# The docker modules molecule uses read DOCKER_HOST and ignore the docker CLI
+# context, so point them at whatever context is active (Docker Desktop,
+# OrbStack, colima, ...).
+if [ -z "${DOCKER_HOST:-}" ]; then
+    DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}' 2>/dev/null)"
+    export DOCKER_HOST
+fi
+export PY_COLORS="${PY_COLORS:-1}"
+export ANSIBLE_FORCE_COLOR="${ANSIBLE_FORCE_COLOR:-1}"
 
-print_warning() {
-    echo -e "${YELLOW}[WARNING]${NC} $1"
-}
-
-# Check if Docker is running
 if ! docker info > /dev/null 2>&1; then
-    print_error "Docker is not running. Please start Docker first."
+    echo "[ERROR] Docker is not reachable (DOCKER_HOST=${DOCKER_HOST:-unset})." >&2
     exit 1
 fi
 
-# Check if molecule is available
-if ! command -v molecule &> /dev/null; then
-    print_error "Molecule is not installed."
-    print_info "Install with: pip install molecule molecule-docker"
+if ! command -v molecule > /dev/null 2>&1; then
+    echo "[ERROR] molecule not found. Install with:" >&2
+    echo "        pip install ansible molecule 'molecule-plugins[docker]' docker" >&2
     exit 1
 fi
 
-# Default scenario
-SCENARIO="${1:-default}"
+if [ "$#" -gt 0 ]; then
+    SCENARIOS=("$@")
+else
+    SCENARIOS=("${ALL_SCENARIOS[@]}")
+fi
 
-print_info "Starting Molecule tests for scenario: $SCENARIO"
-echo ""
+PASSED=()
+FAILED=()
 
-# Run molecule test stages
-print_info "Step 1/5: Running syntax check..."
-molecule syntax -s "$SCENARIO" || { print_error "Syntax check failed"; exit 1; }
+for scenario in "${SCENARIOS[@]}"; do
+    if [ ! -f "molecule/$scenario/molecule.yml" ]; then
+        echo "[ERROR] Unknown scenario: $scenario" >&2
+        FAILED+=("$scenario")
+        continue
+    fi
 
-print_info "Step 2/5: Creating test instance..."
-molecule create -s "$SCENARIO" || { print_error "Instance creation failed"; exit 1; }
+    echo "========================================"
+    echo "Scenario: $scenario"
+    echo "========================================"
 
-print_info "Step 3/5: Running converge (applying role)..."
-molecule converge -s "$SCENARIO" || { print_error "Converge failed"; exit 1; }
+    # "molecule test" runs the whole sequence (syntax, create, prepare,
+    # converge, idempotence, verify, destroy) and fails on any of them,
+    # idempotence included.
+    if molecule test -s "$scenario"; then
+        PASSED+=("$scenario")
+    else
+        FAILED+=("$scenario")
+    fi
+done
 
-print_info "Step 4/5: Running idempotence test..."
-molecule idempotence -s "$SCENARIO" || { print_warning "Idempotence test failed"; }
+echo "========================================"
+echo "Passed (${#PASSED[@]}): ${PASSED[*]:-none}"
+echo "Failed (${#FAILED[@]}): ${FAILED[*]:-none}"
 
-print_info "Step 5/5: Running verify tests..."
-molecule verify -s "$SCENARIO" || { print_error "Verify tests failed"; exit 1; }
-
-print_info "Cleaning up test instance..."
-molecule destroy -s "$SCENARIO"
-
-echo ""
-print_info "✓ All tests passed for scenario: $SCENARIO"
+[ "${#FAILED[@]}" -eq 0 ]

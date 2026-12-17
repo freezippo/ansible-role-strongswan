@@ -1,14 +1,15 @@
 ---
 - name: Converge
   hosts: all
+  gather_facts: true
   become: true
   vars:
     strongswan_client: true
-    strongswan_letsencrypt_enable: false
+    strongswan_generate_pki: true
     strongswan_swanctl_settings:
       connections:
         home:
-          encap: yes
+          encap: true
           vips: 0.0.0.0
           remote_addrs: moon.strongswan.org
           version: 2
@@ -16,8 +17,9 @@
             home:
               remote_ts: 0.0.0.0/0,::/0
               start_action: none
+          # Same method as the server side of the other scenarios.
           local:
-            auth: eap-aka
+            auth: eap-mschapv2
             eap_id: carol
           remote:
             auth: pubkey
@@ -25,22 +27,6 @@
       secrets:
         eap-carol:
           id: carol
-          secret: Ar3etTnp
-
-    _system_packages:
-      default: []
-      Debian:
-        - cron
-      RedHat:
-        - cronie
-    system_packages: "{{ _system_packages['default'] + _system_packages[ansible_os_family] }}"
-
-  pre_tasks:
-    - name: Install system packages.
-      action: >
-        {{ ansible_pkg_mgr }} name={{ system_packages }} state=present update_cache=yes
-      when: strongswan_letsencrypt_enable | bool
-
-    - name: "Include freezippo.strongswan role"
-      include_role:
-        name: "freezippo.strongswan"
+          secret: MoleculeTestOnly-DoNotUse
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"

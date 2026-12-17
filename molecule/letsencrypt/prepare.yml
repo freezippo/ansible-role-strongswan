@@ -1,0 +1,60 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../shared/prepare.yml
+
+# certbot is not run against a real ACME endpoint; the role only consumes the
+# /etc/letsencrypt/live/<domain> layout, which is mocked here.
+- name: Mock a Let's Encrypt certificate
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    le_archive: /etc/letsencrypt/archive/vpn.example.com
+    le_live: /etc/letsencrypt/live/vpn.example.com
+  tasks:
+    - name: Ensure openssl is installed
+      ansible.builtin.package:
+        name: openssl
+        state: present
+
+    - name: Create mock Let's Encrypt directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - "{{ le_archive }}"
+        - "{{ le_live }}"
+
+    - name: Generate mock private key
+      ansible.builtin.command: openssl genrsa -out {{ le_archive }}/privkey1.pem 2048
+      args:
+        creates: "{{ le_archive }}/privkey1.pem"
+
+    - name: Generate mock certificate
+      ansible.builtin.command: >-
+        openssl req -new -x509 -key {{ le_archive }}/privkey1.pem
+        -out {{ le_archive }}/cert1.pem -days 365 -subj "/CN=vpn.example.com"
+      args:
+        creates: "{{ le_archive }}/cert1.pem"
+
+    - name: Create mock chain and fullchain
+      ansible.builtin.copy:
+        src: "{{ le_archive }}/cert1.pem"
+        dest: "{{ le_archive }}/{{ item }}"
+        remote_src: true
+        mode: '0644'
+      loop:
+        - fullchain1.pem
+        - chain1.pem
+
+    - name: Create Let's Encrypt symlinks
+      ansible.builtin.file:
+        src: "{{ le_archive }}/{{ item }}1.pem"
+        dest: "{{ le_live }}/{{ item }}.pem"
+        state: link
+      loop:
+        - privkey
+        - cert
+        - fullchain
+        - chain

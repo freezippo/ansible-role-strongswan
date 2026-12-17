@@ -1,0 +1,31 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  become: true
+  vars_files:
+    - vars/main.yml
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    # The role builds with --prefix=/usr (see strongswan_build_cmd), so the
+    # binaries land in /usr/sbin, not autotools' default /usr/local.
+    - name: Get the swanctl version
+      ansible.builtin.command: /usr/sbin/swanctl --version
+      changed_when: false
+      register: source_swanctl_version
+
+    - name: Gather the installed packages
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify strongSwan was built from source
+      ansible.builtin.assert:
+        that:
+          - strongswan_from_source_version in source_swanctl_version.stdout
+          - "'strongswan' not in ansible_facts['packages']"
+          # A source build uses the upstream layout on every OS family.
+          - strongswan_swanctl_root_dir == '/etc/swanctl'
+          - "'ikev2-eap' in swanctl_conns.stdout"
+          - "'VPN root CA' in swanctl_certs.stdout"
