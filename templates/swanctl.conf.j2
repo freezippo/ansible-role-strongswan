@@ -1,3 +1,4 @@
 # {{ ansible_managed }}
 # {{ strongswan_swanctl_config_file }} - StrongSwan swanctl configuration file
-{{ strongswan_swanctl_settings | to_nice_json | replace(':', ' =') | replace('"', '') | replace('= {', '{') | regex_replace('^{', '') | regex_replace('}$', '') |  regex_replace(',\n', '\n') | regex_replace(',', '') }}
+{% import 'macros.j2' as m %}
+{{ m.render_dict(strongswan_swanctl_settings) }}

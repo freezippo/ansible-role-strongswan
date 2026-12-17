@@ -1,3 +1,0 @@
----
-# RedHat/CentOS specific installation tasks
-# OS-specific variables are now loaded from vars/RedHat.yml

@@ -1,10 +1,23 @@
 ---
 strongswan_usr: strongswan
 strongswan_grp: strongswan
-strongswan_build_cmd: " --prefix=/usr --sysconfdir=/etc --enable-systemd --enable-swanctl --with-capabilities=libcap --enable-openssl --enable-sqlite --enable-mysql"
-strongswan_temporary_directory: /tmp
+# The unit directory is given explicitly: configure otherwise asks pkg-config
+# for systemd.pc, which Debian 13 and Ubuntu 24.04 moved out of libsystemd-dev
+# into a separate systemd-dev package.
+#
+# The EAP plugins are not built unless asked for; without them a source build
+# could not serve the role's default (EAP-MSCHAPv2) connection at all.
+strongswan_build_cmd: >-
+  --prefix=/usr --sysconfdir=/etc --enable-systemd --enable-swanctl
+  --with-systemdsystemunitdir=/usr/lib/systemd/system
+  --with-capabilities=libcap --enable-openssl --enable-sqlite --enable-mysql
+  --enable-md4 --enable-eap-identity --enable-eap-mschapv2 --enable-eap-dynamic
+# Not /tmp: the release archive is unpacked and built as root, and a
+# world-writable build directory invites tampering with the extracted tree.
+strongswan_temporary_directory: /usr/local/src/strongswan-build
+strongswan_source_dir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
 
-_build_package_list:
+__strongswan_build_packages:
   default:
     - gcc
     - make
@@ -26,12 +39,13 @@ _build_package_list:
     - mariadb-devel
     - procps-ng
 
-build_package_list: "{{ _build_package_list['default'] + _build_package_list[ansible_os_family] }}"
+strongswan_build_packages: "{{ __strongswan_build_packages['default'] + __strongswan_build_packages[ansible_facts['os_family']] }}"
 
-letsencrypt_ssl_certs:
-  - {
-      fqdn: "{{ vpn_hostname }}",
-      privkey: "/etc/letsencrypt/live/{{ vpn_hostname }}/privkey.pem",
-      cert: "/etc/letsencrypt/live/{{ vpn_hostname }}/cert.pem",
-      chain: "/etc/letsencrypt/live/{{ vpn_hostname }}/chain.pem",
-    }
+# Variables that were renamed to carry the role prefix. validate.yml warns
+# when one of the old names is still set.
+__strongswan_renamed_vars:
+  sysctl_tune: strongswan_sysctl_tune
+  sysctl_conf_file: strongswan_sysctl_conf_file
+  sysctl_disable_ipv6: strongswan_sysctl_disable_ipv6
+  iptables_nat_fix: strongswan_iptables_nat_fix
+  skip_apparmor_selinux: strongswan_skip_apparmor_selinux

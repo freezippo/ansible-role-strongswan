@@ -1,4 +1,5 @@
 ---
-- src: https://github.com/geerlingguy/ansible-role-certbot.git
-  version: master
-  name: geerlingguy.certbot
+# Only needed when strongswan_letsencrypt_enable is set.
+roles:
+  - name: geerlingguy.certbot
+    version: 5.5.0

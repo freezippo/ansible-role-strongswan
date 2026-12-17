@@ -1,0 +1,8 @@
+---
+# Layout of a source build. strongswan_build_cmd configures it with
+# --prefix=/usr --sysconfdir=/etc, so it does not follow the distribution
+# package layout (most visibly on EL). Loaded after vars/os-<os_family>.yml
+# when strongswan_install_from_source is enabled.
+__strongswan_dir: "/etc/strongswan.d"
+__strongswan_swanctl_root_dir: "/etc/swanctl"
+__strongswan_pki_cmd: "/usr/bin/pki"

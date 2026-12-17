@@ -1,0 +1,25 @@
+---
+# Debian/Ubuntu layout of the distribution packages. These feed the public
+# strongswan_* defaults, override those instead of the values here.
+__strongswan_dir: "/etc/strongswan.d"
+# swanctl layout differs per distribution; on Debian it lives at the top level.
+__strongswan_swanctl_root_dir: "/etc/swanctl"
+# strongswan-pki ships /usr/bin/pki, which works with or without the legacy
+# 'ipsec' wrapper being installed.
+__strongswan_pki_cmd: "pki"
+# libcharon-extauth-plugins carries eap-mschapv2, the method of the role's
+# default connection. It is only a "Recommends" of strongswan, so a host
+# installing without recommends would otherwise lack it.
+__strongswan_packages:
+  - strongswan
+  - strongswan-swanctl
+  - strongswan-pki
+  - charon-systemd
+  - libcharon-extauth-plugins
+__strongswan_apparmor_profiles:
+  - /etc/apparmor.d/usr.lib.ipsec.charon
+  - /etc/apparmor.d/usr.lib.ipsec.stroke
+  - /etc/apparmor.d/usr.sbin.charon-systemd
+  - /etc/apparmor.d/usr.sbin.swanctl
+# Provides the sysctl binary; minimal installs do not always have it.
+__strongswan_sysctl_package: procps

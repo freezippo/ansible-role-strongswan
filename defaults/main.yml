@@ -1,30 +1,74 @@
 ---
 strongswan_install_from_source: false
-strongswan_from_source_version: 5.9.2
+strongswan_from_source_version: "6.2.0"
+# SHA256 of the strongswan-<version>.tar.gz release archive, in the format
+# accepted by get_url (for example "sha256:abcd...").
+# Required when installing from source: the archive is fetched over the network
+# and compiled as root, so it has to be verified before it is used.
+strongswan_from_source_checksum: ""
 
-# strongSwan installation directory (detected per OS)
-strongswan_dir: "/etc/strongswan.d"
+# Packages installed when not building from source. The default comes from
+# vars/os-<os_family>.yml.
+strongswan_packages: "{{ __strongswan_packages }}"
 
-strongswan_letsencrypt_enable: false
-strongswan_generate_pki: false
-strongswan_firewalld_enable: false
-strongswan_client: false
+# RedHat family only. strongSwan is packaged in EPEL, and a source build needs
+# mariadb-devel from CRB. Both repositories are enabled by the role so that it
+# works on a freshly installed host; switch them off when repositories are
+# managed elsewhere (a Satellite or a mirror, for example).
+strongswan_epel_enable: true
+# Package name or URL of the EPEL release package. CentOS Stream, Rocky and Alma ship
+# "epel-release" in their own repositories; RHEL needs the URL of the rpm.
+strongswan_epel_package: epel-release
+strongswan_crb_enable: true
 
-strongswan_download_cert: false
-strongswan_upload_cert: false
-
-strongswan_swanctl_root_dir: "/etc/swanctl"
-strongswan_swanctl_config_dir: "/etc/swanctl/conf.d"
-# Use a variable that will be set in tasks based on OS family
+# Filesystem layout. The defaults follow the distribution packages (or the
+# source build) and come from vars/os-<os_family>.yml and vars/source.yml.
+strongswan_dir: "{{ __strongswan_dir }}"
+strongswan_swanctl_root_dir: "{{ __strongswan_swanctl_root_dir }}"
+strongswan_swanctl_config_dir: "{{ strongswan_swanctl_root_dir }}/conf.d"
 strongswan_conf_file: "{{ strongswan_dir }}/01-strongswan.conf"
 strongswan_swanctl_config_file: "{{ strongswan_swanctl_config_dir }}/swanctl.conf"
 strongswan_swanctl_svc: "strongswan.service"
+
+strongswan_letsencrypt_enable: false
+# Certificate domain under /etc/letsencrypt/live. Leave empty to pick the
+# first directory found there in sorted order.
+strongswan_letsencrypt_domain: ""
+
+strongswan_generate_pki: false
+# Where the self-signed CA and server key material is generated and kept.
+# Defaults to the connecting user's home directory for backwards
+# compatibility; point it at a root-only path such as /etc/swanctl/pki when
+# the role is run over a non-root connection user.
+strongswan_pki_dir: "{{ ansible_facts['user_dir'] }}/pki"
+# pki invocation; differs between the Debian and EL packages.
+strongswan_pki_cmd: "{{ __strongswan_pki_cmd }}"
+strongswan_pki_key_size: 4096
+strongswan_pki_ca_dn: "CN=VPN root CA"
+strongswan_pki_ca_lifetime: 3650
+# Existing key material is never regenerated: changing the values below only
+# affects hosts where the certificates have not been created yet.
+strongswan_pki_server_cn: "{{ ansible_facts['default_ipv4']['address'] | default(ansible_facts['all_ipv4_addresses'] | first) }}"
+strongswan_pki_server_sans:
+  - "{{ strongswan_pki_server_cn }}"
+strongswan_pki_server_lifetime: 1825
+
+strongswan_firewalld_enable: false
+strongswan_client: false
+
+# Fetch the CA and server certificate from this host to the controller.
+strongswan_download_cert: false
+# Push the certificates staged on the controller to this host.
+strongswan_upload_cert: false
+# Directory on the controller used to stage certificates between the server
+# (download-cert) and the clients (upload-cert).
+strongswan_local_cert_dir: "{{ playbook_dir }}/certs"
 
 strongswan_settings:
   swanctl:
     load: pem pkcs1 x509 revocation constraints pubkey openssl random
   charon:
-    load_modular: "yes"
+    load_modular: true
     fragment_size: 1400
     user: "strongswan"
     group: "strongswan"
@@ -38,10 +82,10 @@ strongswan_settings:
       charon:
         path: "/var/log/charon.log"
         time_format: "%b %e %T"
-        ike_name: yes
-        append: no
+        ike_name: true
+        append: false
         default: 2
-        flush_line: yes
+        flush_line: true
       stderr:
         ike: 2
         knl: 3
@@ -51,14 +95,16 @@ strongswan_swanctl_settings:
     ikev2-eap:
       version: 2
       rekey_time: 0s
-      encap: yes
+      encap: true
       pools: primary-pool-ipv4
       dpd_delay: 30s
       local-1:
         certs: cert.pem
         id: myid
       remote-1:
-        auth: eap-dynamic
+        # Not eap-dynamic: Debian does not package that plugin, so the
+        # connection loaded there but could never authenticate anybody.
+        auth: eap-mschapv2
         eap_id: "%any"
       children:
         ikev2-eap:
@@ -68,12 +114,42 @@ strongswan_swanctl_settings:
   pools:
     primary-pool-ipv4:
       addrs: 192.168.252.0/24
-  secrets:
-    eap-user:
-      id: user
-      secret: Ar3e73tTnp02
+  # No "secrets" section is shipped on purpose. Defining credentials here would
+  # give every deployment of this role the same publicly known EAP password.
+  # Supply your own, ideally from an encrypted vault, for example:
+  #
+  #   strongswan_swanctl_settings:
+  #     secrets:
+  #       eap-user:
+  #         id: alice
+  #         secret: "{{ vault_strongswan_eap_secret }}"
 
-sysctl_tune: false
-sysctl_conf_file: "/etc/sysctl.d/60-strongswan.conf"
-iptables_nat_fix: false
-skip_apparmor_selinux: true
+# swanctl loads a connection whose EAP method has no plugin behind it without
+# complaint, and the failure only shows up when a peer tries to authenticate.
+# With this on, the role fails instead and names the missing plugin.
+strongswan_validate_auth_plugins: true
+
+# Extra keys appended to the sysctl file written by strongswan_sysctl_tune;
+# they win over the built-in ones. A route-based site-to-site tunnel (AWS, for
+# example) needs loose reverse path filtering:
+#
+#   strongswan_sysctl_extra:
+#     net.ipv4.conf.all.rp_filter: 2
+strongswan_sysctl_extra: {}
+
+# The variables below used to be named without the role prefix (sysctl_tune,
+# sysctl_conf_file, sysctl_disable_ipv6, iptables_nat_fix,
+# skip_apparmor_selinux). The old names are still honoured as a fallback and
+# will be removed in the next major release.
+strongswan_sysctl_tune: "{{ sysctl_tune | default(false) }}"
+strongswan_sysctl_conf_file: "{{ sysctl_conf_file | default('/etc/sysctl.d/60-strongswan.conf') }}"
+# Disable IPv6 host-wide as part of the sysctl tuning. Leave this off when the
+# tunnel is meant to carry IPv6 traffic (the default local_ts includes ::/0).
+strongswan_sysctl_disable_ipv6: "{{ sysctl_disable_ipv6 | default(false) }}"
+strongswan_iptables_nat_fix: "{{ iptables_nat_fix | default(false) }}"
+strongswan_iptables_bin: /usr/sbin/iptables
+strongswan_skip_apparmor_selinux: "{{ skip_apparmor_selinux | default(true) }}"
+# Unloading the AppArmor profiles removes confinement from the charon daemon.
+# It is only a workaround for old distributions whose shipped profile blocks
+# swanctl, and it is off by default because it weakens the VPN daemon.
+strongswan_apparmor_unload_profiles: false

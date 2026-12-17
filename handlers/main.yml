@@ -1,31 +1,25 @@
 ---
+# Setting SELinux to permissive takes effect immediately; the selinux module
+# only asks for a reboot when SELinux was disabled before.
 - name: Reboot
-  import_tasks: reboot.yml
+  ansible.builtin.reboot:
+  when: __strongswan_selinux.reboot_required | default(false)
 
-- name: Swanctl restart
-  systemd:
+# "Swanctl restart" is the name this handler had before; kept as an alias for
+# playbooks that notify it directly.
+- name: Restart strongswan
+  ansible.builtin.systemd:
     name: "{{ strongswan_swanctl_svc }}"
     state: restarted
+    daemon_reload: true
+  listen: Swanctl restart
+
+# Defined after the restart on purpose: handlers run in this order, so a run
+# that needs both reloads into the freshly started daemon.
+- name: Reload swanctl
+  ansible.builtin.command: swanctl --load-all --clear --noprompt
+  changed_when: true
 
 - name: Sysctl reload
-  command: sysctl -p "{{ sysctl_conf_file }}"
-  changed_when: false
-
-- name: Configure
-  command: ./configure {{ strongswan_build_cmd }}
-  args:
-    chdir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
-    creates: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}/Makefile"
-
-- name: Make
-  community.general.make:
-    chdir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
-
-- name: Make install
-  community.general.make:
-    chdir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
-    target: install
-
-- name: Systemctl daemon-reload
-  systemd:
-    daemon_reload: yes
+  ansible.builtin.command: sysctl -p "{{ strongswan_sysctl_conf_file }}"
+  changed_when: true

@@ -1,0 +1,15 @@
+---
+# EL layout of the distribution packages. These feed the public strongswan_*
+# defaults, override those instead of the values here.
+__strongswan_dir: "/etc/strongswan/strongswan.d"
+# EL keeps swanctl under the strongswan prefix; there is no /etc/swanctl.
+__strongswan_swanctl_root_dir: "/etc/strongswan/swanctl"
+# EL has no 'ipsec' command; pki is a subcommand of 'strongswan'.
+__strongswan_pki_cmd: "strongswan pki"
+# On EL the strongswan package (from EPEL) ships swanctl and the pki tool, so
+# there are no separate strongswan-swanctl / strongswan-pki packages.
+__strongswan_packages:
+  - strongswan
+__strongswan_apparmor_profiles: []
+# Provides the sysctl binary; minimal installs do not always have it.
+__strongswan_sysctl_package: procps-ng

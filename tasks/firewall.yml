@@ -1,0 +1,44 @@
+---
+- name: Configure firewalld for strongSwan
+  when:
+    - ansible_facts['os_family'] == "RedHat"
+    - strongswan_firewalld_enable | bool
+  block:
+    - name: Ensure firewalld is installed
+      ansible.builtin.package:
+        name: firewalld
+        state: present
+
+    - name: Ensure firewalld is running
+      ansible.builtin.systemd:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Allow IKE and NAT-T through firewall
+      ansible.posix.firewalld:
+        port: "{{ item }}"
+        permanent: true
+        state: enabled
+        immediate: true
+      loop:
+        - 500/udp
+        - 4500/udp
+
+    - name: Allow ESP and AH protocols through firewall
+      ansible.posix.firewalld:
+        rich_rule: 'rule protocol value="{{ item }}" accept'
+        permanent: true
+        state: enabled
+        immediate: true
+      loop:
+        - esp
+        - ah
+
+    - name: Enable masquerading in firewalld
+      ansible.posix.firewalld:
+        masquerade: true
+        permanent: true
+        state: enabled
+        immediate: true
+        zone: public
