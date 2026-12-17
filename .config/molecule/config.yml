@@ -1,0 +1,28 @@
+---
+# Shared by every scenario; molecule/<scenario>/molecule.yml only adds what
+# differs (the platforms, and for some an inventory or extra requirements).
+dependency:
+  name: galaxy
+  options:
+    requirements-file: collections/requirements.yml
+driver:
+  name: docker
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      callbacks_enabled: profile_tasks
+      # community.general.yaml was removed in community.general 12.0.0;
+      # the built-in callback with result_format replaces it.
+      stdout_callback: ansible.builtin.default
+      result_format: yaml
+      remote_tmp: /tmp/.ansible
+      allow_world_readable_tmpfiles: true
+  env:
+    ANSIBLE_PIPELINING: "True"
+    # The converge playbooks address the role by the name of the checkout
+    # directory, which is found through its parent. That keeps a stale copy
+    # of the role under ~/.ansible/roles from being tested instead.
+    ANSIBLE_ROLES_PATH: "${HOME}/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:${MOLECULE_PROJECT_DIRECTORY}/.."
+verifier:
+  name: ansible

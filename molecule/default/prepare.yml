@@ -1,0 +1,14 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../shared/prepare.yml
+
+# The EL test images come with EPEL preinstalled, which would hide a role that
+# forgot to enable it. Start from what a freshly installed host looks like.
+- name: Start without EPEL on EL
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Remove the preinstalled EPEL release package
+      ansible.builtin.raw: if rpm -q epel-release; then dnf remove -y epel-release; fi
+      changed_when: false

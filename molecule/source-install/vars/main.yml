@@ -1,0 +1,5 @@
+---
+# Shared by converge.yml and verify.yml so the version is stated once.
+strongswan_install_from_source: true
+strongswan_from_source_version: "6.2.0"
+strongswan_from_source_checksum: "sha256:d405b2e3e741a2b97bd12e283dc7ab92af343f6372bd73c22a4c5c9293730557"

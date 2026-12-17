@@ -1,0 +1,71 @@
+---
+- name: Verify the configuration on both gateways
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: List the routes charon installed
+      ansible.builtin.command: ip route show table 220
+      changed_when: false
+      failed_when: false
+      register: s2s_table_220
+
+    - name: Verify the route-based configuration was rendered and loaded
+      ansible.builtin.assert:
+        that:
+          - "'if_id_in = 1' in swanctl_conf_text"
+          - "'if_id_out = 1' in swanctl_conf_text"
+          - "'install_routes = no' in strongswan_conf_text"
+          - "'site: IKEv2' in swanctl_conns.stdout"
+          # install_routes = no: charon's routing table stays empty.
+          - s2s_table_220.stdout | trim | length == 0
+
+- name: Send traffic through the tunnel
+  hosts: site_a
+  gather_facts: false
+  become: true
+  tasks:
+    # The first packets trigger the trap policy and are spent on bringing the
+    # tunnel up, hence the generous count.
+    - name: Ping the network behind the other gateway
+      ansible.builtin.command: >-
+        ping -c 5 -W 2 -I {{ s2s_inside_ip }}
+        {{ hostvars[groups['site_b'] | first]['s2s_inside_ip'] }}
+      changed_when: false
+      register: s2s_ping
+      retries: 3
+      delay: 2
+      until: s2s_ping.rc == 0
+
+- name: Verify the tunnel carried the traffic
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: List the security associations
+      ansible.builtin.command: swanctl --list-sas
+      changed_when: false
+      register: s2s_sas
+
+    - name: Read the XFRM interface counters
+      ansible.builtin.command: ip -j -s link show xfrm1
+      changed_when: false
+      register: s2s_xfrm_link
+
+    - name: Verify the SAs are up and the packets went through xfrm1
+      ansible.builtin.assert:
+        that:
+          - "'ESTABLISHED' in s2s_sas.stdout"
+          - "'INSTALLED, TUNNEL' in s2s_sas.stdout"
+          # "in  c4af7d76 (-|0x00000001),    336 bytes": the SPI, then the
+          # in/out if_id the SA is bound to, then the counters.
+          - s2s_sas.stdout is regex('in +\S+ \(-\|0x00000001\),\s+[1-9][0-9]* bytes')
+          - s2s_sas.stdout is regex('out +\S+ \(-\|0x00000001\),\s+[1-9][0-9]* bytes')
+          # Counted on the interface itself: proof the traffic was routed
+          # into the tunnel rather than matched by a plain policy.
+          - (s2s_xfrm_link.stdout | from_json | first).stats64.tx.packets > 0
+          - (s2s_xfrm_link.stdout | from_json | first).stats64.rx.packets > 0
+        fail_msg: "{{ s2s_sas.stdout }}"

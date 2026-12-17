@@ -1,9 +1,12 @@
 ---
+# Destination matches what upload-cert.yml reads back, so the two halves of the
+# server -> controller -> client round trip agree regardless of the working
+# directory ansible-playbook was started from.
 - name: Copy certificate from server to localhost
-  fetch:
+  ansible.builtin.fetch:
     src: "{{ item }}"
-    dest: certs/
+    dest: "{{ strongswan_local_cert_dir }}/"
     flat: true
-  with_items:
-    - "{{ strongswan_swanctl_config_dir }}/x509ca/ca-cert.pem"
-    - "{{ strongswan_swanctl_config_dir }}/x509/cert.pem"
+  loop:
+    - "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+    - "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"

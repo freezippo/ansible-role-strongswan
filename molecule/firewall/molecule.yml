@@ -1,0 +1,11 @@
+---
+# firewalld is only managed on the RedHat family, hence the EL default.
+platforms:
+  - name: strongswan-firewall-${MOLECULE_IMAGE:-centos9}
+    image: "freezippo/ansible-images:${MOLECULE_IMAGE:-centos9}"
+    command: /usr/sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    cgroupns_mode: host
+    pre_build_image: true

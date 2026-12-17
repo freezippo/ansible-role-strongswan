@@ -1,3 +1,4 @@
+---
 name: CI
 
 "on":
@@ -8,22 +9,23 @@ name: CI
   schedule:
     - cron: "0 6 * * 3"
 
-defaults:
-  run:
-    working-directory: "hybridadmin.strongswan"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   lint:
     name: Lint
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-latest
     steps:
       - name: Check out the codebase.
-        uses: actions/checkout@v2
-        with:
-          path: "hybridadmin.strongswan"
+        uses: actions/checkout@v4
 
       - name: Set up Python 3.
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v5
         with:
           python-version: "3.x"
 
@@ -33,53 +35,69 @@ jobs:
       - name: Lint code.
         run: |
           yamllint .
-          ansible-lint .
+          ansible-lint
 
   molecule:
     needs:
       - lint
-    name: Molecule
-    runs-on: ubuntu-20.04
+    name: "${{ matrix.scenario }} (${{ matrix.image }})"
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 6
       matrix:
-        distro:
-          - image: centos
-            tag: 8
-          - image: centos
-            tag: 7
-          - image: ubuntu
-            tag: focal
-          - image: ubuntu
-            tag: bionic
-          - image: debian
-            tag: 10
-          - image: debian
-            tag: 9
-    env:
-      ANSIBLE_CALLBACK_WHITELIST: profile_tasks
-      ANSIBLE_STDOUT_CALLBACK: yaml
-      ANSIBLE_VERBOSITY: 1
-      ANSIBLE_LOAD_CALLBACK_PLUGINS: true
+        # Tags of freezippo/ansible-images.
+        image:
+          - debian12
+          - debian13
+          - ubuntu-2204
+          - ubuntu-2404
+          - centos9
+          - centos10
+        scenario:
+          - default
+          - client
+          - custom
+          - pki
+          - letsencrypt
+          - cert-distribution
+          - site-to-site
+          - site-to-site-xfrm
+        include:
+          # firewalld is only managed on the RedHat family.
+          - image: centos9
+            scenario: firewall
+          - image: centos10
+            scenario: firewall
+          # The source build is slow, so it runs once per OS family and on the
+          # newest Debian.
+          - image: debian13
+            scenario: source-install
+          - image: ubuntu-2404
+            scenario: source-install
+          - image: centos9
+            scenario: source-install
     steps:
       - name: Check out the codebase.
-        uses: actions/checkout@v2
-        with:
-          path: "hybridadmin.strongswan"
+        uses: actions/checkout@v4
 
       - name: Set up Python 3.
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v5
         with:
           python-version: "3.x"
 
       - name: Install test dependencies.
-        run: pip3 install ansible molecule-docker yamllint ansible-lint
+        run: pip3 install ansible molecule "molecule-plugins[docker]" docker
+
+      # A container cannot load kernel modules; the route-based scenario
+      # needs XFRM interfaces from the runner's kernel.
+      - name: Load the XFRM interface module.
+        if: matrix.scenario == 'site-to-site-xfrm'
+        run: sudo modprobe xfrm_interface
 
       - name: Run Molecule tests.
-        run: molecule test
+        run: molecule test -s ${{ matrix.scenario }}
         env:
           PY_COLORS: "1"
           ANSIBLE_FORCE_COLOR: "1"
-          MOLECULE_DISTRO: ${{ matrix.distro.image }}
-          MOLECULE_DISTRO_TAG: ${{ matrix.distro.tag }}
+          MOLECULE_IMAGE: ${{ matrix.image }}

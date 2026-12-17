@@ -1,0 +1,41 @@
+---
+# Route-based variant of the site-to-site scenario: the tunnel is bound to an
+# XFRM interface through if_id and traffic reaches it by routing, the way an
+# AWS Site-to-Site VPN is normally terminated.
+#
+# Needs XFRM interface support in the kernel of the container host
+# (CONFIG_XFRM_INTERFACE, module xfrm_interface). OrbStack's kernel has none;
+# a podman machine or the GitHub runners do.
+platforms:
+  - name: strongswan-s2sx-a-${MOLECULE_IMAGE:-debian13}
+    image: "freezippo/ansible-images:${MOLECULE_IMAGE:-debian13}"
+    command: /usr/sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    cgroupns_mode: host
+    pre_build_image: true
+    groups:
+      - site_a
+  - name: strongswan-s2sx-b-${MOLECULE_IMAGE:-debian13}
+    image: "freezippo/ansible-images:${MOLECULE_IMAGE:-debian13}"
+    command: /usr/sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    cgroupns_mode: host
+    pre_build_image: true
+    groups:
+      - site_b
+provisioner:
+  inventory:
+    group_vars:
+      # The address standing in for the network behind each gateway.
+      site_a:
+        s2s_inside_ip: 10.10.1.1
+        s2s_inside_net: 10.10.1.0/24
+        s2s_peer_group: site_b
+      site_b:
+        s2s_inside_ip: 10.10.2.1
+        s2s_inside_net: 10.10.2.0/24
+        s2s_peer_group: site_a

@@ -1,50 +1,119 @@
 ---
-- block:
-  - name: Install required build packages
-    action: >
-      {{ ansible_pkg_mgr }} name={{ build_package_list }} state=present update_cache=yes
-    #    vars:
-    #      packages: "{{ build_package_list }}"
-    when: build_package_list is defined
-
-  - name: "download archive strongswan-{{ strongswan_from_source_version }}.tar.gz"
-    unarchive:
-      src: "https://download.strongswan.org/strongswan-{{ strongswan_from_source_version }}.tar.gz"
-      dest: "{{ strongswan_temporary_directory }}"
-      list_files: yes
-      remote_src: yes
-      creates: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
-    register: strongswan_download_archive
-    until: strongswan_download_archive is succeeded
-    retries: 3
-    notify:
-      - configure
-      - make
-      - make install
-
-  - name: "create group {{ strongswan_grp }}"
-    group:
-      name: "{{ strongswan_grp }}"
-      system: yes
-      gid: 88
-
-  - name: "create user {{ strongswan_usr }}"
-    user:
-      name: "{{ strongswan_usr }}"
-      #    home: "{{ strongswan_lib_dir }}"
-      comment: "strongSwan IPsec IKEv1/IKEv2 daemon user"
-      group: strongswan
-      system: yes
-      uid: 88
-      shell: /bin/false
-    changed_when: false
-  when: strongswan_install_from_source | bool
-
-- name: Install from distro packages
-  package:
-    name: strongswan
+- name: Ensure strongSwan system group exists
+  ansible.builtin.group:
+    name: "{{ strongswan_grp }}"
+    system: true
     state: present
-  when: not strongswan_install_from_source | bool
 
-- name: flush handlers
-  meta: flush_handlers
+- name: Ensure strongSwan system user exists
+  ansible.builtin.user:
+    name: "{{ strongswan_usr }}"
+    group: "{{ strongswan_grp }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/strongswan
+    create_home: false
+    state: present
+
+- name: Install StrongSwan from source
+  when: strongswan_install_from_source | bool
+  block:
+    # Decides whether to build at all: a failed or interrupted build leaves no
+    # matching binary behind, so the next run picks the build up again, and a
+    # bumped strongswan_from_source_version triggers an upgrade.
+    - name: Check the installed strongSwan version
+      ansible.builtin.command: /usr/sbin/swanctl --version
+      register: __strongswan_installed
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Build and install strongSwan
+      when: strongswan_from_source_version not in (__strongswan_installed.stdout | default(''))
+      block:
+        # mariadb-devel is only available from CRB on EL.
+        - name: Enable the CRB repository
+          when:
+            - ansible_facts['os_family'] == "RedHat"
+            - strongswan_crb_enable | bool
+          block:
+            - name: Install the dnf config-manager plugin
+              ansible.builtin.package:
+                name: dnf-plugins-core
+                state: present
+
+            - name: Enable CRB
+              community.general.dnf_config_manager:
+                name: crb
+                state: enabled
+
+        - name: Install required build packages
+          ansible.builtin.package:
+            name: "{{ strongswan_build_packages }}"
+            state: present
+            update_cache: true
+
+        - name: Create the build directory
+          ansible.builtin.file:
+            path: "{{ strongswan_temporary_directory }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+
+        # Fetch and unpack separately: unarchive has no checksum parameter, so the
+        # archive is validated by get_url before it is unpacked and built as root.
+        - name: Download archive strongswan
+          ansible.builtin.get_url:
+            url: "https://download.strongswan.org/strongswan-{{ strongswan_from_source_version }}.tar.gz"
+            dest: "{{ strongswan_source_dir }}.tar.gz"
+            checksum: "{{ strongswan_from_source_checksum }}"
+            owner: root
+            group: root
+            mode: '0600'
+          register: __strongswan_download_archive
+          until: __strongswan_download_archive is succeeded
+          retries: 3
+
+        - name: Unpack archive strongswan
+          ansible.builtin.unarchive:
+            src: "{{ strongswan_source_dir }}.tar.gz"
+            dest: "{{ strongswan_temporary_directory }}"
+            remote_src: true
+            creates: "{{ strongswan_source_dir }}/configure"
+
+        - name: Configure the strongSwan build
+          ansible.builtin.command:
+            cmd: "./configure {{ strongswan_build_cmd }}"
+            chdir: "{{ strongswan_source_dir }}"
+            creates: "{{ strongswan_source_dir }}/Makefile"
+
+        - name: Build strongSwan
+          community.general.make:
+            chdir: "{{ strongswan_source_dir }}"
+            jobs: "{{ ansible_facts['processor_vcpus'] | default(1) }}"
+
+        - name: Install strongSwan
+          community.general.make:
+            chdir: "{{ strongswan_source_dir }}"
+            target: install
+          notify:
+            - Restart strongswan
+
+- name: Install StrongSwan from packages
+  when: not strongswan_install_from_source | bool
+  block:
+    # The strongswan package is not in the EL base repositories.
+    - name: Enable the EPEL repository
+      ansible.builtin.package:
+        name: "{{ strongswan_epel_package }}"
+        state: present
+      when:
+        - ansible_facts['os_family'] == "RedHat"
+        - strongswan_epel_enable | bool
+
+    - name: Install strongswan packages
+      ansible.builtin.package:
+        name: "{{ strongswan_packages }}"
+        state: present
+        update_cache: true

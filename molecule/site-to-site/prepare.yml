@@ -1,0 +1,24 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../shared/prepare.yml
+
+- name: Give each gateway a network to protect
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Install the network tools used by the scenario
+      ansible.builtin.package:
+        name: "{{ ['iproute2', 'iputils-ping'] if ansible_facts['os_family'] == 'Debian' else ['iproute', 'iputils'] }}"
+        state: present
+        update_cache: true
+
+    - name: Check for the inside address
+      ansible.builtin.command: ip -o addr show dev lo
+      changed_when: false
+      register: s2s_lo
+
+    - name: Add the inside address
+      ansible.builtin.command: ip addr add {{ s2s_inside_ip }}/32 dev lo
+      changed_when: true
+      when: s2s_inside_ip not in s2s_lo.stdout

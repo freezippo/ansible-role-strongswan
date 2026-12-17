@@ -1,0 +1,58 @@
+---
+- name: Verify the configuration on both gateways
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Read the effective reverse path filter
+      ansible.builtin.command: sysctl -n net.ipv4.conf.all.rp_filter
+      changed_when: false
+      register: s2s_rp_filter
+
+    - name: Verify the connection is loaded and the sysctl override won
+      ansible.builtin.assert:
+        that:
+          - "'site: IKEv2' in swanctl_conns.stdout"
+          - "'pre-shared key authentication' in swanctl_conns.stdout"
+          # strongswan_sysctl_extra overrides the built-in rp_filter = 1.
+          - s2s_rp_filter.stdout == '2'
+
+- name: Send traffic through the tunnel
+  hosts: site_a
+  gather_facts: false
+  become: true
+  tasks:
+    # The first packets trigger the trap policy and are spent on bringing the
+    # tunnel up, hence the generous count.
+    - name: Ping the network behind the other gateway
+      ansible.builtin.command: >-
+        ping -c 5 -W 2 -I {{ s2s_inside_ip }}
+        {{ hostvars[groups['site_b'] | first]['s2s_inside_ip'] }}
+      changed_when: false
+      register: s2s_ping
+      retries: 3
+      delay: 2
+      until: s2s_ping.rc == 0
+
+- name: Verify the tunnel carried the traffic
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: List the security associations
+      ansible.builtin.command: swanctl --list-sas
+      changed_when: false
+      register: s2s_sas
+
+    - name: Verify the IKE and CHILD SAs are up and saw packets
+      ansible.builtin.assert:
+        that:
+          - "'ESTABLISHED' in s2s_sas.stdout"
+          - "'INSTALLED, TUNNEL' in s2s_sas.stdout"
+          # "0 packets" would mean the ping went around the tunnel.
+          - s2s_sas.stdout is regex('in +\S+,\s+[1-9][0-9]* bytes')
+          - s2s_sas.stdout is regex('out +\S+,\s+[1-9][0-9]* bytes')
+        fail_msg: "{{ s2s_sas.stdout }}"

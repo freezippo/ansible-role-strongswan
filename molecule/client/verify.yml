@@ -1,0 +1,19 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Verify the client configuration was rendered and loaded
+      ansible.builtin.assert:
+        that:
+          - "'remote_addrs = moon.strongswan.org' in swanctl_conf_text"
+          - "'vips = 0.0.0.0' in swanctl_conf_text"
+          - "'eap_id = carol' in swanctl_conf_text"
+          - "'auth = eap-mschapv2' in swanctl_conf_text"
+          - "'home:' in swanctl_conns.stdout"
+          # A client hands out no addresses.
+          - "'primary-pool' not in swanctl_pools.stdout"

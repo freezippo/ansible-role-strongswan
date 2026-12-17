@@ -1,0 +1,10 @@
+---
+platforms:
+  - name: strongswan-pki-${MOLECULE_IMAGE:-debian13}
+    image: "freezippo/ansible-images:${MOLECULE_IMAGE:-debian13}"
+    command: /usr/sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    cgroupns_mode: host
+    pre_build_image: true

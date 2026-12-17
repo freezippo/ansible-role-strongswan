@@ -1,0 +1,17 @@
+{#
+  Shared renderer for strongSwan's key/value configuration format, used by both
+  strongswan.conf and swanctl.conf.
+
+  Nested mappings become "key { ... }" sections, scalars become "key = value",
+  booleans are emitted as yes/no and lists are joined with ", ".
+#}
+{% macro render_dict(dict, indent=0) %}
+{% set spaces = '    ' * indent %}
+{% for key, val in dict.items() %}
+{% if val is mapping %}
+{{ spaces }}{{ key }} {
+{{ render_dict(val, indent + 1) }}{{ spaces }}}
+{% else %}
+{{ spaces }}{{ key }} = {% if val is sameas true %}yes{% elif val is sameas false %}no{% elif val is string %}{{ val }}{% elif val is sequence %}{{ val | join(', ') }}{% else %}{{ val }}{% endif %}{{ '\n' }}{% endif %}
+{% endfor %}
+{% endmacro %}

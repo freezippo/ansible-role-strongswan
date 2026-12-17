@@ -1,0 +1,43 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Stat the charon log and the sysctl file
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /var/log/charon.log
+        - /etc/sysctl.d/61-strongswan-test.conf
+      register: custom_files
+
+    - name: Read the forwarding sysctl
+      ansible.builtin.command: sysctl -n net.ipv4.ip_forward
+      changed_when: false
+      register: custom_ip_forward
+
+    - name: Read the server certificate
+      ansible.builtin.command: openssl x509 -in /etc/strongswan-test-pki/certs/server-cert.pem -noout -subject -issuer -ext subjectAltName
+      changed_when: false
+      register: custom_server_cert
+
+    - name: Verify the custom settings were applied
+      ansible.builtin.assert:
+        that:
+          - "'dns1 = 8.8.8.8' in strongswan_conf_text"
+          - "'dns2 = 2001:4860:4860::8888' in strongswan_conf_text"
+          - "'path = /var/log/charon.log' in strongswan_conf_text"
+          - "'ike_name = yes' in strongswan_conf_text"
+          # The daemon was restarted with the new filelog section.
+          - custom_files.results[0].stat.exists and custom_files.results[0].stat.size > 0
+          # sysctl_tune (old name) still switches the tuning on.
+          - custom_files.results[1].stat.exists
+          - custom_ip_forward.stdout == '1'
+          - "'Molecule Custom CA' in custom_server_cert.stdout"
+          - "'vpn.custom.test' in custom_server_cert.stdout"
+          - "'vpn-alt.custom.test' in custom_server_cert.stdout"
+          - "'Molecule Custom CA' in swanctl_certs.stdout"

@@ -1,3 +1,10 @@
 # {{ ansible_managed }}
 # {{ strongswan_conf_file }} - StrongSwan configuration file
-{{ strongswan_settings | to_nice_json | replace(':', ' =') | replace('"', '') | replace('= {', '{') | regex_replace('^{', '') | regex_replace('}$', '') |  regex_replace(',\n', '\n') | replace('inc =', '') }}
+{#
+  Rendered with the same recursive macro as swanctl.conf. The previous
+  implementation piped to_nice_json through a chain of replace() calls, which
+  corrupted any value containing ':', '"' or ',' - an IPv6 nameserver, for
+  instance.
+#}
+{% import 'macros.j2' as m %}
+{{ m.render_dict(strongswan_settings) }}

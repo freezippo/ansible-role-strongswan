@@ -1,11 +1,17 @@
 ---
 - name: Copy certificate from localhost to client
-  copy:
+  ansible.builtin.copy:
     src: "{{ item.src }}"
     dest: "{{ item.dest }}"
-    mode: 0755
-  with_items:
-    - src: "{{ playbook_dir }}/certs/ca-cert.pem"
-      dest: "{{ strongswan_swanctl_config_dir }}/x509ca/ca-cert.pem"
-    - src: "{{ playbook_dir }}/certs/cert.pem"
-      dest: "{{ strongswan_swanctl_config_dir }}/x509/cert.pem"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - src: "{{ strongswan_local_cert_dir }}/ca-cert.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+    - src: "{{ strongswan_local_cert_dir }}/cert.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"
+  loop_control:
+    label: "{{ item.dest }}"
+  notify:
+    - Restart strongswan

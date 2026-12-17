@@ -2,12 +2,20 @@
 # Based on https://github.com/ansible/galaxy/blob/devel/galaxy/importer/linters/yamllint.yaml
 extends: default
 
+# Roles pulled in by requirements.yml land here; they are not ours to lint and
+# they fail these rules, which breaks "yamllint ." in CI.
+ignore: |
+  .ansible/
+  .tox/
+  .cache/
+  .molecule/
+
 rules:
   braces: {max-spaces-inside: 1, level: error}
   brackets: {max-spaces-inside: 1, level: error}
   colons: {max-spaces-after: -1, level: error}
   commas: {max-spaces-after: -1, level: error}
-  comments: disable
+  comments: {min-spaces-from-content: 1}
   comments-indentation: disable
   document-start: disable
   empty-lines: {max: 3, level: error}
@@ -17,5 +25,6 @@ rules:
   line-length: disable
   new-line-at-end-of-file: disable
   new-lines: {type: unix}
+  octal-values: {forbid-implicit-octal: true, forbid-explicit-octal: true}
   trailing-spaces: disable
   truthy: disable

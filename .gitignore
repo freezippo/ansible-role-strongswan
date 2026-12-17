@@ -4,3 +4,15 @@
 .tox
 *.*~
 .cache
+
+# Ansible runtime directories
+.ansible/
+
+# Editor and assistant scratch directories
+.qoder/
+.vscode/
+.omc/
+.claude/
+
+# Certificates staged locally by download-cert / upload-cert
+certs/

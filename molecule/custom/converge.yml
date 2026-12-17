@@ -1,0 +1,35 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../shared/vars/server.yml
+  vars:
+    strongswan_generate_pki: true
+    strongswan_pki_dir: /etc/strongswan-test-pki
+    strongswan_pki_ca_dn: "CN=Molecule Custom CA"
+    strongswan_pki_server_cn: vpn.custom.test
+    strongswan_pki_server_sans:
+      - vpn.custom.test
+      - vpn-alt.custom.test
+    # Set through the pre-rename name on purpose: this is the only scenario
+    # exercising the backwards compatible fallback in defaults/main.yml.
+    sysctl_tune: true
+    strongswan_sysctl_conf_file: /etc/sysctl.d/61-strongswan-test.conf
+    # strongswan_settings replaces the role default wholesale, so anything the
+    # verify step expects to find in strongswan.conf must be declared here.
+    strongswan_settings:
+      charon:
+        dns1: 8.8.8.8
+        # A value with ':' in it used to be mangled by the old template.
+        dns2: "2001:4860:4860::8888"
+        filelog:
+          charon:
+            path: "/var/log/charon.log"
+            time_format: "%b %e %T"
+            ike_name: true
+            append: false
+            default: 2
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"

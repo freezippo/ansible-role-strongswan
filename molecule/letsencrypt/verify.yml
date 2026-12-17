@@ -1,0 +1,34 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Stat the links into the swanctl directories
+      ansible.builtin.stat:
+        path: "{{ strongswan_swanctl_root_dir }}/{{ item }}"
+      loop:
+        - x509ca/ca-cert.pem
+        - x509/cert.pem
+        - private/server-key.pem
+      register: letsencrypt_links
+
+    - name: Verify the links point into the Let's Encrypt live directory
+      ansible.builtin.assert:
+        that:
+          # lnk_source is the fully resolved path; lnk_target is the single
+          # hop, which is what must stay inside live/ so renewals are followed.
+          - letsencrypt_links.results | map(attribute='stat.islnk') | min
+          - letsencrypt_links.results[0].stat.lnk_target == '/etc/letsencrypt/live/vpn.example.com/chain.pem'
+          - letsencrypt_links.results[1].stat.lnk_target == '/etc/letsencrypt/live/vpn.example.com/fullchain.pem'
+          - letsencrypt_links.results[2].stat.lnk_target == '/etc/letsencrypt/live/vpn.example.com/privkey.pem'
+
+    - name: Verify the certificate was loaded and is used by the connection
+      ansible.builtin.assert:
+        that:
+          - "'vpn.example.com' in swanctl_certs.stdout"
+          - "'has private key' in swanctl_certs.stdout"
+          - "'vpn.example.com' in swanctl_conns.stdout"

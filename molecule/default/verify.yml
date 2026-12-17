@@ -1,8 +1,27 @@
 ---
 - name: Verify
   hosts: all
-
+  gather_facts: true
+  become: true
   tasks:
-    - name: View connections
-      command: swanctl --list-conns
-      changed_when: false
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Gather the installed packages
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify the server configuration was rendered and loaded
+      ansible.builtin.assert:
+        that:
+          - "'strongswan' in ansible_facts['packages']"
+          - "'version = 2' in swanctl_conf_text"
+          - "'addrs = 192.168.252.0/24' in swanctl_conf_text"
+          - "'eap-user' in swanctl_conf_text"
+          # Booleans must come out as yes/no, not True/False.
+          - "'encap = yes' in swanctl_conf_text"
+          - "'load_modular = yes' in strongswan_conf_text"
+          - "'ikev2-eap' in swanctl_conns.stdout"
+          - "'IKEv2' in swanctl_conns.stdout"
+          - "'primary-pool-ipv4' in swanctl_pools.stdout"
+          - "'VPN root CA' in swanctl_certs.stdout"

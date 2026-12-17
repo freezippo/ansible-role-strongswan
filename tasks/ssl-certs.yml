@@ -1,128 +1,171 @@
 ---
-- block:
-    - name: generate letsencrypt ssl certificate
-      include_role:
+- name: Configure Let's Encrypt certificates
+  when: strongswan_letsencrypt_enable | bool
+  block:
+    - name: Generate letsencrypt ssl certificate
+      ansible.builtin.include_role:
         name: geerlingguy.certbot
 
     - name: Find a name of letsencrypt domain certificate directory
-      find:
+      ansible.builtin.find:
         paths: /etc/letsencrypt/live
         recurse: false
         file_type: directory
-      register: letsencrypt_found_dir
+      register: __strongswan_letsencrypt_found
 
-    - name: set letsencrypt facts
-      set_fact:
-        letsencrypt_domain_dir: "{{ letsencrypt_found_dir.files[0].path }}"
+    - name: Verify Let's Encrypt directory exists
+      ansible.builtin.assert:
+        that:
+          - __strongswan_letsencrypt_found.files | length > 0
+        fail_msg: |
+          No Let's Encrypt certificate directories found in /etc/letsencrypt/live.
+          Please ensure certbot has generated certificates before running this role.
+          Run: certbot certonly --standalone -d your.domain.com
+
+    # find() gives no ordering guarantee, so an unsorted files[0] would pick an
+    # arbitrary domain on a host holding several certificates. Prefer the
+    # explicitly configured domain and fall back to a deterministic choice.
+    - name: Set letsencrypt facts
+      ansible.builtin.set_fact:
+        __strongswan_letsencrypt_dir: >-
+          {{ ('/etc/letsencrypt/live/' + strongswan_letsencrypt_domain)
+             if (strongswan_letsencrypt_domain | default('') | length > 0)
+             else (__strongswan_letsencrypt_found.files | map(attribute='path') | sort | first) }}
 
     - name: Check if letsencrypt certificate already exists
-      stat:
-        path: "{{ letsencrypt_domain_dir }}/cert.pem"
-      register: letsencrypt_cert
+      ansible.builtin.stat:
+        path: "{{ __strongswan_letsencrypt_dir }}/cert.pem"
+      register: __strongswan_letsencrypt_cert
 
+    - name: Fail due to missing letsencrypt certificate
+      ansible.builtin.fail:
+        msg: "Error: letsencrypt certificate doesn't exists. Please check your certificate configuration !"
+      when: not __strongswan_letsencrypt_cert.stat.exists
+
+    # The x509/x509ca/private directories live under the swanctl root, not
+    # under conf.d, which only holds the .conf snippets.
     - name: Create symlinks for letsencrypt certificate
-      file:
+      ansible.builtin.file:
         src: "{{ item.src }}"
         dest: "{{ item.dest }}"
         state: link
-      with_items:
-        - src:
-            {
-              "{{ letsencrypt_domain_dir }}/chain.pem",
-              dest: "{{ strongswan_swanctl_config_dir }}/x509ca/ca-cert.pem",
-            }
-        - src:
-            {
-              "{{ letsencrypt_domain_dir }}/fullchain.pem",
-              dest: "{{ strongswan_swanctl_config_dir }}/x509/cert.pem",
-            }
-        - src:
-            {
-              "{{ letsencrypt_domain_dir }}/privkey.pem",
-              dest: "{{ strongswan_swanctl_config_dir }}/private/server-key.pem",
-            }
-      when: letsencrypt_cert.stat.exists
+      loop:
+        - src: "{{ __strongswan_letsencrypt_dir }}/chain.pem"
+          dest: "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+        - src: "{{ __strongswan_letsencrypt_dir }}/fullchain.pem"
+          dest: "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"
+        - src: "{{ __strongswan_letsencrypt_dir }}/privkey.pem"
+          dest: "{{ strongswan_swanctl_root_dir }}/private/server-key.pem"
+      loop_control:
+        label: "{{ item.dest }}"
+      notify:
+        - Restart strongswan
 
-    - name: fail due to missing letsencrypt certificate
-      fail:
-        msg: "Error: letsencrypt certificate doesn't exists. Please check your
-          certificate configuration !"
-      when: not letsencrypt_cert.stat.exists
-
-  when: strongswan_letsencrypt_enable | bool
-
-- block:
-    - name: "Create PKI directories"
-      file:
-        path: "{{ item }}"
+# The strongSwan pki tool is used on purpose instead of community.crypto: it
+# ships with strongSwan, needs no extra collection or python library on the
+# target, and "creates" guarantees an existing CA is never regenerated, which
+# would silently break the trust of every client already deployed.
+- name: Generate self-signed PKI certificates
+  when:
+    - not strongswan_letsencrypt_enable | bool
+    - strongswan_generate_pki | bool
+  block:
+    - name: Create PKI directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
         state: directory
-        mode: "0755"
-      with_items:
-        - "{{ ansible_user_dir }}/pki/private"
-        - "{{ ansible_user_dir }}/pki/cacerts"
-        - "{{ ansible_user_dir }}/pki/certs"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: "{{ strongswan_pki_dir }}"
+          mode: "0755"
+        # Private keys are written here by shell redirection, which obeys the
+        # umask, so the directory itself has to deny everyone but root.
+        - path: "{{ strongswan_pki_dir }}/private"
+          mode: "0700"
+        - path: "{{ strongswan_pki_dir }}/cacerts"
+          mode: "0755"
+        - path: "{{ strongswan_pki_dir }}/certs"
+          mode: "0755"
+      loop_control:
+        label: "{{ item.path }}"
 
-    - name: "Generate CA root key"
-      shell: |
+    - name: Generate CA and server private keys
+      ansible.builtin.shell: |
         set -o pipefail
-        ipsec pki --gen --type rsa --size 4096 --outform pem > {{ ansible_user_dir }}/pki/private/ca-key.pem
+        umask 077
+        {{ strongswan_pki_cmd }} --gen --type rsa --size {{ strongswan_pki_key_size }} --outform pem > {{ item | quote }}
       args:
         executable: /bin/bash
-        creates: "{{ ansible_user_dir }}/pki/private/ca-key.pem"
+        creates: "{{ item }}"
+      loop:
+        - "{{ strongswan_pki_dir }}/private/ca-key.pem"
+        - "{{ strongswan_pki_dir }}/private/server-key.pem"
 
-    - name: "Create root certificate authority"
-      shell: |
+    - name: Create root certificate authority
+      ansible.builtin.shell: |
         set -o pipefail
-        ipsec pki --self --ca --lifetime 3650 --in {{ ansible_user_dir }}/pki/private/ca-key.pem --type rsa \
-        --dn "CN=VPN root CA" --outform pem > {{ ansible_user_dir }}/pki/cacerts/ca-cert.pem
+        {{ strongswan_pki_cmd }} --self --ca --lifetime {{ strongswan_pki_ca_lifetime }} \
+          --in {{ strongswan_pki_dir }}/private/ca-key.pem --type rsa \
+          --dn {{ strongswan_pki_ca_dn | quote }} --outform pem \
+          > {{ strongswan_pki_dir }}/cacerts/ca-cert.pem
       args:
         executable: /bin/bash
-        creates: "{{ ansible_user_dir }}/pki/cacerts/ca-cert.pem"
+        creates: "{{ strongswan_pki_dir }}/cacerts/ca-cert.pem"
 
-    - name: "Create VPN Server private key"
-      shell: |
+    - name: Sign VPN server certificate
+      ansible.builtin.shell: |
         set -o pipefail
-        ipsec pki --gen --type rsa --size 4096 --outform pem > {{ ansible_user_dir }}/pki/private/server-key.pem
+        {{ strongswan_pki_cmd }} --pub --in {{ strongswan_pki_dir }}/private/server-key.pem --type rsa \
+          | {{ strongswan_pki_cmd }} --issue --lifetime {{ strongswan_pki_server_lifetime }} \
+              --cacert {{ strongswan_pki_dir }}/cacerts/ca-cert.pem \
+              --cakey {{ strongswan_pki_dir }}/private/ca-key.pem \
+              --dn {{ ('CN=' ~ strongswan_pki_server_cn) | quote }} \
+              {% for san in strongswan_pki_server_sans %}--san {{ san | quote }} {% endfor %}\
+              --flag serverAuth --flag ikeIntermediate --outform pem \
+          > {{ strongswan_pki_dir }}/certs/server-cert.pem
       args:
         executable: /bin/bash
-        creates: "{{ ansible_user_dir }}/pki/private/server-key.pem"
+        creates: "{{ strongswan_pki_dir }}/certs/server-cert.pem"
 
-    - name: "Sign VPN server certificate"
-      shell: |
-        set -o pipefail
-        ipsec pki --pub --in {{ ansible_user_dir }}/pki/private/server-key.pem \
-           --type rsa | ipsec pki --issue --lifetime 1825 \
-                --cacert {{ ansible_user_dir }}/pki/cacerts/ca-cert.pem \
-                --cakey {{ ansible_user_dir }}/pki/private/ca-key.pem \
-                --dn "CN={{ ansible_default_ipv4.address|default(ansible_all_ipv4_addresses[0]) }}" \
-                --san "{{ ansible_default_ipv4.address|default(ansible_all_ipv4_addresses[0]) }}" \
-                --flag serverAuth --flag ikeIntermediate --outform pem \
-            >  {{ ansible_user_dir }}/pki/certs/server-cert.pem
-      args:
-        executable: /bin/bash
-        creates: "{{ ansible_user_dir }}/pki/certs/server-cert.pem"
+    # A key created by an earlier version of this role got its mode from the
+    # default umask (commonly 0644), so the mode is enforced on every run.
+    - name: Restrict PKI private key permissions
+      ansible.builtin.file:
+        path: "{{ item }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop:
+        - "{{ strongswan_pki_dir }}/private/ca-key.pem"
+        - "{{ strongswan_pki_dir }}/private/server-key.pem"
+
+    - name: Set PKI certificate permissions
+      ansible.builtin.file:
+        path: "{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - "{{ strongswan_pki_dir }}/cacerts/ca-cert.pem"
+        - "{{ strongswan_pki_dir }}/certs/server-cert.pem"
 
     - name: Symlink PKI certificates
-      file:
+      ansible.builtin.file:
         src: "{{ item.src }}"
         dest: "{{ item.dest }}"
         owner: root
         group: root
         state: link
-      with_items:
-        - {
-            src: "{{ ansible_user_dir }}/pki/private/server-key.pem",
-            dest: "/etc/swanctl/private/server-key.pem",
-          }
-        - {
-            src: "{{ ansible_user_dir }}/pki/certs/server-cert.pem",
-            dest: "/etc/swanctl/x509/cert.pem",
-          }
-        - {
-            src: "{{ ansible_user_dir }}/pki/cacerts/ca-cert.pem",
-            dest: "/etc/swanctl/x509ca/ca-cert.pem",
-          }
-
-  when:
-    - not strongswan_letsencrypt_enable | bool
-    - strongswan_generate_pki | bool
+      loop:
+        - src: "{{ strongswan_pki_dir }}/private/server-key.pem"
+          dest: "{{ strongswan_swanctl_root_dir }}/private/server-key.pem"
+        - src: "{{ strongswan_pki_dir }}/certs/server-cert.pem"
+          dest: "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"
+        - src: "{{ strongswan_pki_dir }}/cacerts/ca-cert.pem"
+          dest: "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+      loop_control:
+        label: "{{ item.dest }}"
+      notify:
+        - Restart strongswan

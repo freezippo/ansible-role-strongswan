@@ -1,0 +1,54 @@
+---
+- name: Verify the server
+  hosts: servers
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Stat the server CA certificate
+      ansible.builtin.stat:
+        path: "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+        # A symlink into the PKI directory; the checksum is of its target.
+        follow: true
+        checksum_algorithm: sha256
+      register: certdist_ca
+
+    - name: Verify the server side
+      ansible.builtin.assert:
+        that:
+          - certdist_ca.stat.exists
+          - "'ikev2-eap' in swanctl_conns.stdout"
+          - "'primary-pool-ipv4' in swanctl_pools.stdout"
+
+- name: Verify the client
+  hosts: clients
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the checks common to every scenario
+      ansible.builtin.include_tasks: ../shared/tasks/verify-common.yml
+
+    - name: Stat the distributed certificates
+      ansible.builtin.stat:
+        path: "{{ strongswan_swanctl_root_dir }}/{{ item }}"
+        checksum_algorithm: sha256
+      loop:
+        - x509ca/ca-cert.pem
+        - x509/cert.pem
+      register: certdist_client
+
+    - name: Verify the client received and loaded the server's certificates
+      ansible.builtin.assert:
+        that:
+          # Regular files here: the server holds symlinks into its PKI
+          # directory, the client only gets the content.
+          - certdist_client.results | map(attribute='stat.isreg') | min
+          - >-
+            certdist_client.results[0].stat.checksum ==
+            hostvars[groups['servers'] | first].certdist_ca.stat.checksum
+          - "'VPN root CA' in swanctl_certs.stdout"
+          - "'home:' in swanctl_conns.stdout"
+          - groups['servers'] | first in swanctl_conns.stdout
+          - "'primary-pool' not in swanctl_pools.stdout"
