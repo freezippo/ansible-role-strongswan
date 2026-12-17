@@ -2,6 +2,14 @@
 # Based on https://github.com/ansible/galaxy/blob/devel/galaxy/importer/linters/yamllint.yaml
 extends: default
 
+# Roles pulled in by requirements.yml land here; they are not ours to lint and
+# they fail these rules, which breaks "yamllint ." in CI.
+ignore: |
+  .ansible/
+  .tox/
+  .cache/
+  .molecule/
+
 rules:
   braces: {max-spaces-inside: 1, level: error}
   brackets: {max-spaces-inside: 1, level: error}

@@ -7,3 +7,10 @@
 
 # Ansible runtime directories
 .ansible/
+
+# Editor and assistant scratch directories
+.qoder/
+.vscode/
+
+# Certificates staged locally by download-cert / upload-cert
+certs/

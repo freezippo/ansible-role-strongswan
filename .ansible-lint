@@ -1,9 +1,13 @@
-skip_list:
-  - skip_ansible_lint
-  - '106'
-  - '208'
-  - '702'
-  - fqcn-builtins
+---
+profile: production
 
-warn_list:  # or 'skip_list' to silence them completely
-  - internal-error  # Unexpected internal error.
+exclude_paths:
+  - .ansible/
+  - .cache/
+  - .github/
+  - docs/
+  - configuration/
+
+# Roles and collections are installed by the molecule dependency step, not by
+# the linter.
+offline: true
