@@ -1,0 +1,37 @@
+---
+# The server -> controller -> client round trip. Both halves use
+# strongswan_local_cert_dir, so they agree regardless of the directory
+# ansible-playbook was started from.
+
+- name: Transfer | Fetch the CA and server certificate to the controller
+  ansible.builtin.fetch:
+    src: "{{ item }}"
+    dest: "{{ strongswan_local_cert_dir }}/"
+    flat: true
+  loop:
+    - "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+    - "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"
+  when: strongswan_download_cert | bool
+  tags: [strongswan_download_cert]
+
+- name: Transfer | Copy the staged certificates to this host
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+  loop:
+    - src: "{{ strongswan_local_cert_dir }}/ca-cert.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+    - src: "{{ strongswan_local_cert_dir }}/cert.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"
+  loop_control:
+    label: "{{ item.dest }}"
+  notify:
+    - Restart strongswan
+  when:
+    - strongswan_upload_cert | bool
+    - not strongswan_check_mode_fresh
+  tags: [strongswan_upload_cert]

@@ -10,7 +10,9 @@ galaxy_info:
   description: Role to configure a strongSwan IPSec VPN server.
   company: "N/A"
   license: BSD-2-Clause
-  min_ansible_version: "2.16"
+
+  # slurp armor (used by the tests) and the current module set.
+  min_ansible_version: "2.21"
   platforms:
     - name: Ubuntu
       versions:

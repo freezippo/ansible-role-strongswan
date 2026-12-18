@@ -1,0 +1,129 @@
+---
+# Assertions only, so this file is safe in check mode and as the first step of
+# any tag selection.
+
+- name: Preflight | Assert the OS family is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] | default('') in ['Debian', 'RedHat']
+    fail_msg: >-
+      the strongswan role supports the Debian and RedHat OS families, this host is
+      {{ ansible_facts['os_family'] | default('unknown (facts were not gathered)') }}
+    quiet: true
+
+- name: Preflight | Report variables that were renamed
+  ansible.builtin.debug:
+    msg: >-
+      [DEPRECATION] {{ item.key }} was renamed to {{ item.value }}. The old name still works and
+      will be removed in the next major release.
+  loop: "{{ strongswan_renamed_vars | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: lookup('ansible.builtin.varnames', '^' ~ item.key ~ '$') | length > 0
+
+- name: Preflight | Assert the configuration dictionaries are dictionaries
+  ansible.builtin.assert:
+    that:
+      - strongswan_settings is mapping
+      - strongswan_swanctl_settings is mapping
+      - strongswan_swanctl_settings.connections | default({}) is mapping
+      - strongswan_sysctl_extra is mapping
+    fail_msg: >-
+      strongswan_settings, strongswan_swanctl_settings (and its connections) and
+      strongswan_sysctl_extra must be dictionaries; got
+      {{ strongswan_settings | type_debug }}, {{ strongswan_swanctl_settings | type_debug }} and
+      {{ strongswan_sysctl_extra | type_debug }}
+    quiet: true
+
+- name: Preflight | Assert the public example credential is gone
+  ansible.builtin.assert:
+    that:
+      - "'Ar3e73tTnp02' not in (strongswan_swanctl_settings | to_json)"
+    fail_msg: >-
+      strongswan_swanctl_settings still contains the example EAP secret that earlier versions of
+      this role shipped as a default. It is public: replace it with your own credential before
+      the VPN is exposed.
+    quiet: true
+
+# A dictionary passes "is sequence" in Jinja, so it is excluded explicitly.
+- name: Preflight | Assert the package list is set
+  ansible.builtin.assert:
+    that:
+      - strongswan_packages is sequence and strongswan_packages is not string and strongswan_packages is not mapping
+      - strongswan_packages | length > 0
+    fail_msg: >-
+      strongswan_packages ({{ strongswan_packages }}) must be a non-empty list of package names,
+      or set strongswan_install_from_source to true
+    quiet: true
+  when: not strongswan_install_from_source | bool
+
+- name: Preflight | Assert the source build is pinned
+  ansible.builtin.assert:
+    that:
+      - strongswan_from_source_version | string is match('^\d+\.\d+\.\d+$')
+      - strongswan_from_source_checksum is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      a source build needs strongswan_from_source_version as X.Y.Z (got
+      '{{ strongswan_from_source_version }}') and strongswan_from_source_checksum as
+      sha256:<64 hex> (got '{{ strongswan_from_source_checksum }}'): the archive is compiled and
+      installed as root, so it is verified before it is unpacked
+    quiet: true
+  when: strongswan_install_from_source | bool
+
+- name: Preflight | Assert one certificate source is chosen
+  ansible.builtin.assert:
+    that:
+      - not (strongswan_letsencrypt_enable | bool and strongswan_generate_pki | bool)
+    fail_msg: >-
+      strongswan_letsencrypt_enable and strongswan_generate_pki are both on; the server
+      certificate comes from one of them, turn the other off
+    quiet: true
+
+- name: Preflight | Assert the PKI parameters are usable
+  ansible.builtin.assert:
+    that:
+      - strongswan_pki_key_size | int in [2048, 3072, 4096]
+      - strongswan_pki_ca_lifetime | string is match('^\d+$') and strongswan_pki_ca_lifetime | int > 0
+      - strongswan_pki_server_lifetime | string is match('^\d+$') and strongswan_pki_server_lifetime | int > 0
+      - strongswan_pki_ca_dn | length > 0
+      - strongswan_pki_server_cn | length > 0
+      - strongswan_pki_server_sans is sequence and strongswan_pki_server_sans is not string and strongswan_pki_server_sans is not mapping
+      - strongswan_pki_server_sans | length > 0
+    fail_msg: >-
+      strongswan_pki_key_size ({{ strongswan_pki_key_size }}) must be 2048, 3072 or 4096, the
+      lifetimes ({{ strongswan_pki_ca_lifetime }}, {{ strongswan_pki_server_lifetime }}) whole
+      numbers of days, strongswan_pki_ca_dn and strongswan_pki_server_cn non-empty, and
+      strongswan_pki_server_sans ({{ strongswan_pki_server_sans }}) a non-empty list
+    quiet: true
+  when: strongswan_generate_pki | bool
+
+- name: Preflight | Assert the certificate staging directory is set
+  ansible.builtin.assert:
+    that:
+      - strongswan_local_cert_dir | length > 0
+    fail_msg: >-
+      strongswan_download_cert or strongswan_upload_cert is on, so strongswan_local_cert_dir
+      must name the controller side directory the certificates are staged in
+    quiet: true
+  when: strongswan_download_cert | bool or strongswan_upload_cert | bool
+
+- name: Preflight | Assert firewalld is only managed on the RedHat family
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'RedHat'
+    fail_msg: >-
+      strongswan_firewalld_enable is on, but this host is {{ ansible_facts['os_family'] }}; the
+      role only manages firewalld on the RedHat family, open UDP 500/4500 and ESP with the
+      firewall tooling of this host instead
+    quiet: true
+  when: strongswan_firewalld_enable | bool
+
+- name: Preflight | Assert the iptables binary is an absolute path
+  ansible.builtin.assert:
+    that:
+      - strongswan_iptables_bin is match('^/')
+    fail_msg: >-
+      strongswan_iptables_nat_fix is on, so strongswan_iptables_bin
+      ('{{ strongswan_iptables_bin }}') must be the absolute path of iptables
+    quiet: true
+  when: strongswan_iptables_nat_fix | bool
