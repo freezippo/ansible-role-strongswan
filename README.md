@@ -376,8 +376,8 @@ DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanS
 ```
 
 GitHub Actions runs `default` on all six images and every other scenario on one of them for pull
-requests and pushes (15 jobs); the weekly schedule and a manual run (`workflow_dispatch`) take the
-full matrix of 53.
+requests (15 jobs); the weekly schedule and a manual run (`workflow_dispatch`) take the full
+matrix of 53.
 
 Check mode was run by hand with `molecule converge -- --check --diff` on a fresh and on a
 converged container (Debian 13, CentOS Stream 9, Ubuntu 24.04, Debian 12).
