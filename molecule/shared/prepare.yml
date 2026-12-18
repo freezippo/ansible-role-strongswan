@@ -25,6 +25,12 @@
       ansible.builtin.raw: which openssl || (which apt-get && apt-get install -y openssl) || (which dnf && dnf install -y openssl)
       changed_when: false
 
+    # The apt module needs python3-apt in check mode (a normal run installs it
+    # by itself); a Debian host under configuration management has it.
+    - name: Ensure python3-apt is installed
+      ansible.builtin.raw: which dnf || dpkg -s python3-apt >/dev/null 2>&1 || (apt-get update && apt-get install -y python3-apt)
+      changed_when: false
+
     - name: Create ansible temp directory
       ansible.builtin.raw: mkdir -p /tmp/.ansible && chmod 777 /tmp/.ansible
       changed_when: false
