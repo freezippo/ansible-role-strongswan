@@ -13,10 +13,10 @@
 
 - name: Set layout facts
   ansible.builtin.set_fact:
-    strongswan_dir: "{{ __strongswan_dir }}"
-    strongswan_swanctl_root_dir: "{{ __strongswan_swanctl_root_dir }}"
-    strongswan_swanctl_config_file: "{{ __strongswan_swanctl_root_dir }}/conf.d/swanctl.conf"
-    strongswan_conf_file: "{{ __strongswan_dir }}/01-strongswan.conf"
+    strongswan_dir: "{{ strongswan_os_dir }}"
+    strongswan_swanctl_root_dir: "{{ strongswan_os_swanctl_root_dir }}"
+    strongswan_swanctl_config_file: "{{ strongswan_os_swanctl_root_dir }}/conf.d/swanctl.conf"
+    strongswan_conf_file: "{{ strongswan_os_dir }}/01-strongswan.conf"
 
 - name: Read the strongswan service state
   ansible.builtin.systemd:
@@ -72,11 +72,13 @@
 - name: Read swanctl.conf
   ansible.builtin.slurp:
     path: "{{ strongswan_swanctl_config_file }}"
+    armor: false
   register: strongswan_swanctl_conf_raw
 
 - name: Read strongswan.conf
   ansible.builtin.slurp:
     path: "{{ strongswan_conf_file }}"
+    armor: false
   register: strongswan_conf_raw
 
 - name: List loaded connections
@@ -96,5 +98,5 @@
 
 - name: Decode the configuration files
   ansible.builtin.set_fact:
-    swanctl_conf_text: "{{ strongswan_swanctl_conf_raw.content | b64decode }}"
-    strongswan_conf_text: "{{ strongswan_conf_raw.content | b64decode }}"
+    swanctl_conf_text: "{{ strongswan_swanctl_conf_raw.content }}"
+    strongswan_conf_text: "{{ strongswan_conf_raw.content }}"

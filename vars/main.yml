@@ -1,6 +1,8 @@
 ---
+# System account charon drops its privileges to.
 strongswan_usr: strongswan
 strongswan_grp: strongswan
+
 # The unit directory is given explicitly: configure otherwise asks pkg-config
 # for systemd.pc, which Debian 13 and Ubuntu 24.04 moved out of libsystemd-dev
 # into a separate systemd-dev package.
@@ -12,12 +14,13 @@ strongswan_build_cmd: >-
   --with-systemdsystemunitdir=/usr/lib/systemd/system
   --with-capabilities=libcap --enable-openssl --enable-sqlite --enable-mysql
   --enable-md4 --enable-eap-identity --enable-eap-mschapv2 --enable-eap-dynamic
+
 # Not /tmp: the release archive is unpacked and built as root, and a
 # world-writable build directory invites tampering with the extracted tree.
 strongswan_temporary_directory: /usr/local/src/strongswan-build
 strongswan_source_dir: "{{ strongswan_temporary_directory }}/strongswan-{{ strongswan_from_source_version }}"
 
-__strongswan_build_packages:
+strongswan_build_packages_by_family:
   default:
     - gcc
     - make
@@ -39,13 +42,25 @@ __strongswan_build_packages:
     - mariadb-devel
     - procps-ng
 
-strongswan_build_packages: "{{ __strongswan_build_packages['default'] + __strongswan_build_packages[ansible_facts['os_family']] }}"
+strongswan_build_packages: >-
+  {{ strongswan_build_packages_by_family['default']
+     + strongswan_build_packages_by_family[ansible_facts['os_family']] }}
 
-# Variables that were renamed to carry the role prefix. validate.yml warns
-# when one of the old names is still set.
-__strongswan_renamed_vars:
+# Variables that were renamed to carry the role prefix. Preflight prints a
+# deprecation notice when one of the old names is still set.
+strongswan_renamed_vars:
   sysctl_tune: strongswan_sysctl_tune
   sysctl_conf_file: strongswan_sysctl_conf_file
   sysctl_disable_ipv6: strongswan_sysctl_disable_ipv6
   iptables_nat_fix: strongswan_iptables_nat_fix
   skip_apparmor_selinux: strongswan_skip_apparmor_selinux
+
+# True in check mode when this run would install strongSwan: the packages,
+# units and directories the later tasks act on do not exist yet, so those
+# tasks are skipped instead of failing on what check mode did not create.
+strongswan_check_mode_fresh: >-
+  {{ ansible_check_mode
+     and ((strongswan_epel_install | default({})) is changed
+          or (strongswan_apt_install | default({})) is changed
+          or (strongswan_dnf_install | default({})) is changed
+          or (strongswan_source_install | default({})) is changed) }}

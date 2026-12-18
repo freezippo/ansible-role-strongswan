@@ -2,12 +2,12 @@
 name: CI
 
 "on":
+  # Pull requests carry the checks; master is covered by the weekly full run,
+  # so a push after the merge would only repeat what the pull request ran.
   pull_request:
-  push:
-    branches:
-      - master
   schedule:
     - cron: "0 6 * * 3"
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -30,53 +30,73 @@ jobs:
           python-version: "3.x"
 
       - name: Install test dependencies.
-        run: pip3 install ansible yamllint ansible-lint
+        run: pip3 install 'ansible-core>=2.21' yamllint ansible-lint
 
       - name: Lint code.
         run: |
           yamllint .
           ansible-lint
 
+  # The full matrix is 53 jobs, too many for every pull request on free
+  # runners. Pull requests run each scenario on one image and default on all
+  # of them (15 jobs); the weekly schedule and a manual run take the full
+  # matrix.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+    steps:
+      - name: Pick the scenarios and images for this event.
+        id: plan
+        shell: python
+        env:
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          import json, os
+
+          # Tags of freezippo/ansible-images.
+          images = ["debian12", "debian13", "ubuntu-2204", "ubuntu-2404", "centos9", "centos10"]
+          # Scenario and the image it runs on outside the full matrix.
+          scenarios = {
+              "default": None,
+              "client": "debian12",
+              "custom": "ubuntu-2204",
+              "pki": "centos9",
+              "letsencrypt": "ubuntu-2404",
+              "cert-distribution": "centos10",
+              "site-to-site": "ubuntu-2404",
+              "site-to-site-xfrm": "debian13",
+          }
+          full = os.environ["FULL"] == "true"
+          include = [
+              {"scenario": s, "image": i}
+              for s, one in scenarios.items()
+              for i in images
+              if full or one is None or i == one
+          ]
+          # firewalld is only managed on the RedHat family. The source build is
+          # slow, so it runs once per OS family and on the newest Debian.
+          extra = [("firewall", "centos9"), ("firewall", "centos10"),
+                   ("source-install", "debian13"), ("source-install", "ubuntu-2404"),
+                   ("source-install", "centos9")]
+          if not full:
+              extra = [("firewall", "centos10"), ("source-install", "debian13")]
+          include += [{"scenario": s, "image": i} for s, i in extra]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"include={json.dumps(include)}\n")
+
   molecule:
     needs:
       - lint
+      - plan
     name: "${{ matrix.scenario }} (${{ matrix.image }})"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       max-parallel: 6
       matrix:
-        # Tags of freezippo/ansible-images.
-        image:
-          - debian12
-          - debian13
-          - ubuntu-2204
-          - ubuntu-2404
-          - centos9
-          - centos10
-        scenario:
-          - default
-          - client
-          - custom
-          - pki
-          - letsencrypt
-          - cert-distribution
-          - site-to-site
-          - site-to-site-xfrm
-        include:
-          # firewalld is only managed on the RedHat family.
-          - image: centos9
-            scenario: firewall
-          - image: centos10
-            scenario: firewall
-          # The source build is slow, so it runs once per OS family and on the
-          # newest Debian.
-          - image: debian13
-            scenario: source-install
-          - image: ubuntu-2404
-            scenario: source-install
-          - image: centos9
-            scenario: source-install
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     steps:
       - name: Check out the codebase.
         uses: actions/checkout@v4
@@ -87,13 +107,18 @@ jobs:
           python-version: "3.x"
 
       - name: Install test dependencies.
-        run: pip3 install ansible molecule "molecule-plugins[docker]" docker
+        run: pip3 install 'ansible-core>=2.21' molecule "molecule-plugins[docker]" docker
 
       # A container cannot load kernel modules; the route-based scenario
       # needs XFRM interfaces from the runner's kernel.
       - name: Load the XFRM interface module.
         if: matrix.scenario == 'site-to-site-xfrm'
         run: sudo modprobe xfrm_interface
+
+      # ansible-core alone does not carry the collection the docker driver
+      # creates the containers with.
+      - name: Install the docker collection.
+        run: ansible-galaxy collection install community.docker
 
       - name: Run Molecule tests.
         run: molecule test -s ${{ matrix.scenario }}

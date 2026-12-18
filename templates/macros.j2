@@ -4,6 +4,9 @@
 
   Nested mappings become "key { ... }" sections, scalars become "key = value",
   booleans are emitted as yes/no and lists are joined with ", ".
+
+  This file renders nothing by itself (it is only imported), so it carries no
+  "Managed by Ansible" line; the templates importing it do.
 #}
 {% macro render_dict(dict, indent=0) %}
 {% set spaces = '    ' * indent %}

@@ -1,10 +1,8 @@
-# {{ ansible_managed }}
-# {{ strongswan_conf_file }} - StrongSwan configuration file
+### Managed by Ansible (strongswan role). Manual edits will be lost.
 {#
-  Rendered with the same recursive macro as swanctl.conf. The previous
-  implementation piped to_nice_json through a chain of replace() calls, which
-  corrupted any value containing ':', '"' or ',' - an IPv6 nameserver, for
-  instance.
-#}
-{% import 'macros.j2' as m %}
+  Rendered with the same recursive macro as swanctl.conf. An earlier version
+  piped to_nice_json through replace() calls, which corrupted any value
+  containing ':', '"' or ',', an IPv6 nameserver for instance.
+-#}
+{% import 'macros.j2' as m -%}
 {{ m.render_dict(strongswan_settings) }}

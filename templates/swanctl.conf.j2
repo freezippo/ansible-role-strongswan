@@ -1,4 +1,3 @@
-# {{ ansible_managed }}
-# {{ strongswan_swanctl_config_file }} - StrongSwan swanctl configuration file
-{% import 'macros.j2' as m %}
+### Managed by Ansible (strongswan role). Manual edits will be lost.
+{% import 'macros.j2' as m -%}
 {{ m.render_dict(strongswan_swanctl_settings) }}

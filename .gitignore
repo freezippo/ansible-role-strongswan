@@ -12,7 +12,6 @@
 .qoder/
 .vscode/
 .omc/
-.claude/
 
-# Certificates staged locally by download-cert / upload-cert
+# Certificates staged locally by tasks/transfer.yml
 certs/

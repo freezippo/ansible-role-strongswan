@@ -1,129 +1,183 @@
-## StrongSwan role
+# strongswan
 
 [![CI](https://github.com/freezippo/ansible-role-strongswan/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/freezippo/ansible-role-strongswan/actions/workflows/build.yml)
 
-Installs strongSwan (distribution packages or a source build) and configures it
-through `swanctl`. `strongswan.conf` and `swanctl.conf` are rendered from
-dictionaries, using the [swanctl.conf syntax](https://docs.strongswan.org/docs/latest/swanctl/swanctlConf.html).
+Installs strongSwan, from the distribution packages or from a release archive, and configures it
+through `swanctl`: `strongswan.conf` and `swanctl.conf` are rendered from dictionaries in the
+[swanctl.conf syntax](https://docs.strongswan.org/docs/latest/swanctl/swanctlConf.html). It can
+generate a self-signed PKI or link a Let's Encrypt certificate, and move the certificates from
+the server to clients through the controller. Its main use is the customer gateway side of an AWS
+Site-to-Site VPN.
 
-Tested on:
-
-- Debian 12 (bookworm) and 13 (trixie)
-- Ubuntu 22.04 (jammy) and 24.04 (noble)
-- CentOS Stream 9 and 10
+The role never reissues an existing CA or key, never ships a credential, and never creates
+network interfaces or routes: XFRM interfaces, addressing and BGP belong to the network
+configuration of the host.
 
 ## Requirements
 
-- ansible-core 2.16 or newer.
-- Collections `community.general` and `ansible.posix`:
+- Target: Debian 12 or 13, Ubuntu 22.04 or 24.04, CentOS Stream / RHEL / Rocky / Alma 9 or 10,
+  with systemd. Root on the target (`become: true` or `ansible_user: root`).
+- Controller: ansible-core 2.21 or newer, and the collections `community.general` and
+  `ansible.posix`:
 
-  ```bash
+  ```sh
   ansible-galaxy collection install -r collections/requirements.yml
   ```
 
-- Role `geerlingguy.certbot`, only when `strongswan_letsencrypt_enable` is set:
+- `geerlingguy.certbot`, only when `strongswan_letsencrypt_enable` is on:
 
-  ```bash
+  ```sh
   ansible-galaxy role install -r requirements.yml
   ```
 
-- EL hosts: the `strongswan` package comes from EPEL, and a source build needs
-  `mariadb-devel` from CRB. The role enables both by default
-  (`strongswan_epel_enable`, `strongswan_crb_enable`). RHEL itself has no
-  `epel-release` package in its repositories; point `strongswan_epel_package`
-  at the release rpm URL there.
+- EL: strongSwan comes from EPEL and a source build needs `mariadb-devel` from CRB. The role
+  enables both by default (`strongswan_epel_enable`, `strongswan_crb_enable`). RHEL has no
+  `epel-release` package in its own repositories; point `strongswan_epel_package` at the release
+  rpm URL there.
+
+## Usage
+
+`requirements.yml` of the playbook repository:
+
+```yaml
+roles:
+  - name: freezippo.strongswan
+    src: https://github.com/freezippo/ansible-role-strongswan.git
+    scm: git
+    version: master
+```
+
+```yaml
+- hosts: vpn_gateways
+  become: true
+  roles:
+    - role: freezippo.strongswan
+      tags: [strongswan]
+```
+
+## What the role does
+
+1. `tasks/main.yml` loads the layout of the distribution packages (`vars/os-<family>.yml`), or of
+   a source build (`vars/source.yml`).
+2. `tasks/preflight.yml` checks the inputs (below) and reports renamed variables still in use.
+3. `tasks/install.yml` creates the `strongswan` system user, enables EPEL on EL, installs the
+   packages and creates the swanctl tree (`x509`, `x509ca`, `private` with mode 0700).
+4. `tasks/build.yml`, only for a source build: reads the installed version and, when it is not
+   the requested one, downloads the archive, verifies its checksum, builds and installs it.
+5. `tasks/certificates.yml` links a Let's Encrypt certificate into swanctl, or generates a CA and
+   a server certificate with the strongSwan `pki` tool and links those.
+6. `tasks/firewall.yml`, EL with `strongswan_firewalld_enable`: opens UDP 500 and 4500, ESP and
+   AH in firewalld and masquerades the public zone.
+7. `tasks/transfer.yml` fetches the CA and server certificate to the controller
+   (`strongswan_download_cert`) and copies them to clients (`strongswan_upload_cert`).
+8. `tasks/config.yml` writes `strongswan.conf` and `swanctl.conf`, the sysctl settings, starts
+   the daemon, checks the EAP plugins and inserts the NAT bypass rule.
+
+A change to `swanctl.conf` is loaded into the running daemon (`swanctl --load-all`), so
+established tunnels stay up. A change to `strongswan.conf`, the certificates or the installed
+version restarts the daemon.
+
+### Safety checks
+
+Preflight stops the run, naming the variable and its value, when:
+
+- the OS family is not Debian or RedHat;
+- `strongswan_settings`, `strongswan_swanctl_settings` or `strongswan_sysctl_extra` is not a
+  dictionary;
+- `strongswan_swanctl_settings` still contains the example EAP secret earlier versions shipped;
+- a source build has no `X.Y.Z` version or no `sha256:` checksum;
+- both `strongswan_letsencrypt_enable` and `strongswan_generate_pki` are on;
+- the PKI parameters are out of range (key size, lifetimes, empty names);
+- `strongswan_firewalld_enable` is on outside the RedHat family.
+
+At the end of the run, the role fails when a connection authenticates with an EAP method whose
+plugin charon has not loaded. swanctl loads such a connection and it fails only when a peer
+connects; Debian, for example, does not package `eap-dynamic`.
+
+### What the role never does
+
+- reissue an existing CA, server key or certificate (`creates:` on every `pki` call)
+- ship a credential: there is no `secrets` section in the defaults
+- unload the AppArmor profiles unless `strongswan_apparmor_unload_profiles` says so
+- create XFRM interfaces, addresses, routes or BGP sessions
 
 ## Variables
 
-Types are validated by `meta/argument_specs.yml`.
+The defaults, each with a comment, are in `defaults/main.yml`.
 
-### Core settings
+### Installation
 
 | Variable | Default | Description |
-|----------|---------|-------------|
-| `strongswan_swanctl_settings` | one `ikev2-eap` connection and a pool, no secrets | Content of `swanctl.conf` (connections, pools, secrets). Replaces the default wholesale |
-| `strongswan_settings` | see `defaults/main.yml` | Content of the `strongswan.conf` snippet. Replaces the default wholesale |
-| `strongswan_client` | `false` | Configure the host as a client; skips the server side NAT rule |
-| `strongswan_install_from_source` | `false` | Build from the release archive instead of installing packages |
-| `strongswan_from_source_version` | `6.2.0` | Release to build. Bumping it rebuilds and restarts the daemon |
-| `strongswan_from_source_checksum` | `""` | `sha256:...` of the release archive. Required for a source build; the download is verified before it is compiled |
+|---|---|---|
+| `strongswan_install_from_source` | `false` | Build from the release archive instead of the packages |
+| `strongswan_from_source_version` | `6.2.0` | Release to build; bumping it rebuilds and restarts |
+| `strongswan_from_source_checksum` | `""` | `sha256:<64 hex>` of the archive, required for a source build |
 | `strongswan_packages` | per OS family | Packages installed when not building from source |
-| `strongswan_epel_enable` | `true` | RedHat family: install the EPEL release package first |
+| `strongswan_epel_enable` | `true` | EL: install the EPEL release package first |
 | `strongswan_epel_package` | `epel-release` | Name or URL of the EPEL release package |
-| `strongswan_crb_enable` | `true` | RedHat family: enable CRB for a source build |
-| `strongswan_validate_auth_plugins` | `true` | Fail when a connection uses an EAP method whose plugin charon has not loaded |
+| `strongswan_crb_enable` | `true` | EL: enable CRB for a source build |
 
-The role ships no `secrets` section on purpose. Supply your own credentials,
-ideally from an encrypted vault.
+### Configuration
 
-The default connection authenticates clients with EAP-MSCHAPv2, which every
-supported distribution provides. swanctl accepts a connection whose EAP method
-has no plugin behind it and only fails when a peer connects, so the role checks
-the loaded plugins at the end of a run and names the missing one. Debian, for
-example, does not package `eap-dynamic`.
-
-A change to `swanctl.conf` is loaded into the running daemon with
-`swanctl --load-all`; established tunnels stay up. Only a change to
-`strongswan.conf`, the certificates or the installed version restarts it.
+| Variable | Default | Description |
+|---|---|---|
+| `strongswan_swanctl_settings` | one `ikev2-eap` connection and a pool, no secrets | Content of `swanctl.conf`; replaces the default wholesale |
+| `strongswan_settings` | see `defaults/main.yml` | Content of the `strongswan.conf` snippet; replaces the default wholesale |
+| `strongswan_client` | `false` | Client: skips the NAT bypass rule |
+| `strongswan_validate_auth_plugins` | `true` | Fail when an EAP method has no loaded plugin |
 
 ### Certificates
 
 | Variable | Default | Description |
-|----------|---------|-------------|
-| `strongswan_letsencrypt_enable` | `false` | Obtain the server certificate with `geerlingguy.certbot` and link it into the swanctl directories |
-| `strongswan_letsencrypt_domain` | `""` | Certificate directory under `/etc/letsencrypt/live`; empty picks the first one in sorted order |
-| `strongswan_generate_pki` | `false` | Generate a self-signed CA and server certificate with the strongSwan `pki` tool |
-| `strongswan_pki_dir` | `~/pki` of the connecting user | Where the CA and server keys are kept. Point it at a root-only path when connecting as a non-root user |
-| `strongswan_pki_key_size` | `4096` | RSA key size |
+|---|---|---|
+| `strongswan_letsencrypt_enable` | `false` | Link a certbot certificate into swanctl |
+| `strongswan_letsencrypt_domain` | `""` | Directory under `/etc/letsencrypt/live`; empty: the first in sorted order |
+| `strongswan_generate_pki` | `false` | Generate a self-signed CA and server certificate |
+| `strongswan_pki_dir` | `~/pki` of the connecting user | Where the keys are kept; use a root-only path for a non-root connection |
+| `strongswan_pki_key_size` | `4096` | RSA key size: 2048, 3072 or 4096 |
 | `strongswan_pki_ca_dn` | `CN=VPN root CA` | Distinguished name of the CA |
-| `strongswan_pki_ca_lifetime` | `3650` | CA lifetime in days |
+| `strongswan_pki_ca_lifetime` | `3650` | CA lifetime, days |
 | `strongswan_pki_server_cn` | default IPv4 address | Common name of the server certificate |
-| `strongswan_pki_server_sans` | `[strongswan_pki_server_cn]` | Subject alternative names of the server certificate |
-| `strongswan_pki_server_lifetime` | `1825` | Server certificate lifetime in days |
-| `strongswan_download_cert` | `false` | Fetch the CA and server certificate from this host to the controller |
-| `strongswan_upload_cert` | `false` | Copy the certificates staged on the controller to this host |
-| `strongswan_local_cert_dir` | `{{ playbook_dir }}/certs` | Controller side staging directory used by the two switches above |
-
-Existing key material is never regenerated. Changing a `strongswan_pki_*` value
-only affects hosts where the certificates do not exist yet.
+| `strongswan_pki_server_sans` | `[strongswan_pki_server_cn]` | Subject alternative names |
+| `strongswan_pki_server_lifetime` | `1825` | Server certificate lifetime, days |
+| `strongswan_download_cert` | `false` | Fetch the CA and server certificate to the controller |
+| `strongswan_upload_cert` | `false` | Copy the staged certificates to this host |
+| `strongswan_local_cert_dir` | `{{ playbook_dir }}/certs` | Controller side staging directory |
 
 ### System integration
 
 | Variable | Default | Description |
-|----------|---------|-------------|
-| `strongswan_firewalld_enable` | `false` | Open IKE, NAT-T, ESP and AH in firewalld and enable masquerading (RedHat family only) |
+|---|---|---|
 | `strongswan_sysctl_tune` | `false` | Write the forwarding sysctl settings |
-| `strongswan_sysctl_conf_file` | `/etc/sysctl.d/60-strongswan.conf` | File the sysctl settings are written to |
-| `strongswan_sysctl_disable_ipv6` | `false` | Disable IPv6 host-wide as part of the sysctl tuning |
-| `strongswan_sysctl_extra` | `{}` | Extra sysctl keys appended to that file; they win over the built-in ones |
-| `strongswan_iptables_nat_fix` | `false` | Insert a NAT bypass rule for packets matching an IPsec policy. Not persistent across reboots |
-| `strongswan_iptables_bin` | `/usr/sbin/iptables` | iptables binary used by the NAT bypass rule |
+| `strongswan_sysctl_conf_file` | `/etc/sysctl.d/60-strongswan.conf` | File they are written to |
+| `strongswan_sysctl_disable_ipv6` | `false` | Disable IPv6 host-wide |
+| `strongswan_sysctl_extra` | `{}` | Extra keys, they win over the built-in ones (`net.ipv4.conf.all.rp_filter: 2` for route-based tunnels) |
+| `strongswan_iptables_nat_fix` | `false` | Insert a NAT bypass rule for IPsec traffic, running ruleset only |
+| `strongswan_iptables_bin` | `/usr/sbin/iptables` | iptables binary for that rule |
 | `strongswan_skip_apparmor_selinux` | `true` | Skip the SELinux and AppArmor tasks |
-| `strongswan_apparmor_unload_profiles` | `false` | Unload the strongSwan AppArmor profiles. This removes confinement from the VPN daemon; only enable it if the shipped profile blocks swanctl |
+| `strongswan_apparmor_unload_profiles` | `false` | Unload the strongSwan AppArmor profiles, which removes confinement from charon |
+| `strongswan_firewalld_enable` | `false` | EL: open IKE, NAT-T, ESP and AH in firewalld |
 
 ### Layout
 
-These follow the distribution packages (or the source build) and rarely need
-changing.
+These follow the packages, or the source build, and rarely need changing.
 
 | Variable | Debian family | RedHat family | Source build |
-|----------|---------------|---------------|--------------|
+|---|---|---|---|
 | `strongswan_dir` | `/etc/strongswan.d` | `/etc/strongswan/strongswan.d` | `/etc/strongswan.d` |
 | `strongswan_swanctl_root_dir` | `/etc/swanctl` | `/etc/strongswan/swanctl` | `/etc/swanctl` |
 | `strongswan_pki_cmd` | `pki` | `strongswan pki` | `/usr/bin/pki` |
 
-Derived from them: `strongswan_swanctl_config_dir` (`<root>/conf.d`),
-`strongswan_swanctl_config_file` (`<config dir>/swanctl.conf`),
-`strongswan_conf_file` (`<strongswan_dir>/01-strongswan.conf`).
-`strongswan_swanctl_svc` is `strongswan.service`.
+Derived from them: `strongswan_swanctl_config_dir`, `strongswan_swanctl_config_file`,
+`strongswan_conf_file`. The unit is `strongswan_swanctl_svc` (`strongswan.service`).
 
 ### Renamed variables
 
-These used to lack the role prefix. The old names still work as a fallback,
-print a deprecation notice, and will be removed in the next major release.
+These used to lack the role prefix. The old names still work, print a deprecation notice, and
+will be removed in the next major release.
 
 | Old name | New name |
-|----------|----------|
+|---|---|
 | `sysctl_tune` | `strongswan_sysctl_tune` |
 | `sysctl_conf_file` | `strongswan_sysctl_conf_file` |
 | `sysctl_disable_ipv6` | `strongswan_sysctl_disable_ipv6` |
@@ -132,31 +186,30 @@ print a deprecation notice, and will be removed in the next major release.
 
 ### Tags
 
-`strongswan-install`, `strongswan-config`, `strongswan-firewall`,
-`strongswan-download-cert`, `strongswan-upload-cert`.
+For the parts that run on their own: `strongswan_install`, `strongswan_config`,
+`strongswan_firewall`, `strongswan_download_cert`, `strongswan_upload_cert`. The variables and
+preflight run with any of them.
 
 ## Examples
 
-### AWS Site-to-Site VPN (customer gateway)
+### AWS Site-to-Site VPN, customer gateway
 
-AWS gives every VPN connection two tunnels, each with its own outside address
-and pre-shared key. The example is route-based: each tunnel is bound to an
-XFRM interface through `if_id_in`/`if_id_out`, and routing (static or BGP over
-the inside `169.254.x.x/30` addresses) decides what goes into it.
-
-The role configures strongSwan only. Creating the XFRM interfaces, addressing
-them, routing and BGP are left to your network configuration, for example:
-`ip link add xfrm1 type xfrm dev eth0 if_id 1`.
+AWS gives every VPN connection two tunnels, each with its own outside address and pre-shared key.
+This example is route-based: each tunnel is bound to an XFRM interface through
+`if_id_in`/`if_id_out`, and routing (static, or BGP over the inside `169.254.x.x/30` addresses)
+decides what goes in. The interfaces themselves are part of the host's network configuration,
+for example `ip link add xfrm1 type xfrm dev eth0 if_id 1`.
 
 ```yaml
 - hosts: vpn_gateway
+  become: true
   roles:
     - role: freezippo.strongswan
       vars:
         # PSK only: none of the EAP plugin packages are needed.
         strongswan_sysctl_tune: true
         strongswan_sysctl_extra:
-          # Loose reverse path filtering, traffic may return through either tunnel.
+          # Traffic may return through either tunnel.
           net.ipv4.conf.all.rp_filter: 2
         strongswan_settings:
           charon:
@@ -216,14 +269,14 @@ them, routing and BGP are left to your network configuration, for example:
               secret: "{{ vault_aws_tunnel2_psk }}"
 ```
 
-The proposals have to match what the tunnel options on the AWS side allow. AWS
-also recommends clamping the TCP MSS on the tunnel interfaces (1379 for
-IPv4), which is firewall configuration outside this role.
+The proposals have to match the tunnel options on the AWS side. AWS also recommends clamping the
+TCP MSS on the tunnel interfaces (1379 for IPv4), which is firewall configuration.
 
-### Server with a self-signed PKI
+### Remote access server with a self-signed PKI
 
 ```yaml
-- hosts: server
+- hosts: vpn_server
+  become: true
   roles:
     - role: freezippo.strongswan
       vars:
@@ -234,12 +287,8 @@ IPv4), which is firewall configuration outside this role.
           connections:
             ikev2-eap:
               version: 2
-              rekey_time: 0s
-              fragmentation: true
-              proposals: aes192gcm16-aes128gcm16-prfsha256-ecp256-ecp521,aes192-sha256-modp3072,default
               encap: true
               pools: primary-pool-ipv4
-              dpd_delay: 30s
               local-1:
                 certs: cert.pem
                 id: vpn.example.com
@@ -249,9 +298,6 @@ IPv4), which is firewall configuration outside this role.
               children:
                 ikev2-eap:
                   local_ts: 0.0.0.0/0,::/0
-                  rekey_time: 0s
-                  dpd_action: clear
-                  esp_proposals: aes192gcm16-aes128gcm16-prfsha256-ecp256-modp3072,aes192-sha256-ecp256-modp3072,default
           pools:
             primary-pool-ipv4:
               addrs: 192.168.252.0/24
@@ -261,117 +307,98 @@ IPv4), which is firewall configuration outside this role.
               secret: "{{ vault_strongswan_eap_secret }}"
 ```
 
-### Server with a Let's Encrypt certificate
-
-```yaml
-- hosts: server
-  roles:
-    - role: freezippo.strongswan
-      vars:
-        strongswan_letsencrypt_enable: true
-        strongswan_letsencrypt_domain: vpn.example.com
-        # geerlingguy.certbot variables. Enable certbot_create_if_missing for
-        # the first run that has to obtain the certificate.
-        certbot_create_if_missing: true
-        certbot_create_standalone_stop_services: []
-        certbot_certs:
-          - email: janedoe@example.com
-            domains:
-              - vpn.example.com
-```
-
 ### Distributing the server certificates to clients
 
-The server play fetches the certificates to the controller, the client play
-pushes them out, so the server has to come first.
+The server play fetches the certificates to the controller, the client play pushes them out, so
+the server comes first.
 
 ```yaml
-- hosts: server
+- hosts: vpn_server
+  become: true
   roles:
     - role: freezippo.strongswan
       vars:
         strongswan_generate_pki: true
         strongswan_download_cert: true
 
-- hosts: clients
+- hosts: vpn_clients
+  become: true
   roles:
     - role: freezippo.strongswan
       vars:
         strongswan_client: true
         strongswan_upload_cert: true
-        strongswan_swanctl_settings:
-          connections:
-            home:
-              encap: true
-              vips: 0.0.0.0
-              remote_addrs: vpn.example.com
-              version: 2
-              children:
-                home:
-                  remote_ts: 0.0.0.0/0,::/0
-                  start_action: none
-              local:
-                auth: eap
-                eap_id: carol
-              remote:
-                auth: pubkey
-                id: vpn.example.com
-          secrets:
-            eap-carol:
-              id: carol
-              secret: "{{ vault_strongswan_carol_secret }}"
 ```
 
-## Testing
+## Check mode
 
-Scenarios live under `molecule/`:
+`--check --diff` works on a configured host and shows the configuration drift. On a host where
+strongSwan is not installed yet, it shows the package installation and skips what acts on the
+installed software (configuration files, certificates, the unit); those appear on the next check
+after a real run. A source build is reported as one "would build" line.
+
+On Debian the `apt` module needs `python3-apt` in check mode. A normal run installs it by itself,
+a check-mode run on a host without it fails with a message saying so.
+
+## Tests
+
+Molecule with the Docker driver, on
+[freezippo/ansible-images](https://hub.docker.com/r/freezippo/ansible-images)
+(`MOLECULE_IMAGE`: `debian12`, `debian13`, `ubuntu-2204`, `ubuntu-2404`, `centos9`, `centos10`).
+Every scenario runs converge, idempotence and verify.
 
 | Scenario | Covers |
-|----------|--------|
-| `default` | Package install, server configuration, self-signed PKI |
+|---|---|
+| `default` | Package install, server configuration, self-signed PKI; EPEL is removed first on EL |
 | `client` | Client configuration |
 | `custom` | Custom `strongswan.conf`, PKI parameters, sysctl tuning, renamed variable fallback |
 | `pki` | Generated keys and certificates, permissions, chain |
-| `letsencrypt` | Linking a (mocked) Let's Encrypt certificate |
-| `cert-distribution` | Server and client, certificates moved with download/upload |
-| `site-to-site` | Two gateways with a PSK tunnel, traffic sent through it |
-| `site-to-site-xfrm` | The same, route-based: tunnel bound to an XFRM interface through `if_id` |
-| `firewall` | firewalld rules (RedHat family only) |
+| `letsencrypt` | Linking a mocked Let's Encrypt certificate |
+| `cert-distribution` | Server and client, certificates moved with download and upload |
+| `site-to-site` | Two gateways, PSK tunnel, traffic sent through it |
+| `site-to-site-xfrm` | The same, route-based: tunnel bound to an XFRM interface |
+| `firewall` | firewalld rules, EL only |
 | `source-install` | Build from source |
 
-```bash
-pip install ansible molecule 'molecule-plugins[docker]' docker
-
-# All scenarios on the default image (debian13, firewall on centos9)
-./test-local.sh
-
-# Selected scenarios on another image
+```sh
+pip install 'ansible-core>=2.21' molecule 'molecule-plugins[docker]' docker
+./test-local.sh                                   # every scenario on its default image
 MOLECULE_IMAGE=centos9 ./test-local.sh default pki
 ```
 
-`MOLECULE_IMAGE` is a tag of
-[freezippo/ansible-images](https://hub.docker.com/r/freezippo/ansible-images):
-`debian12`, `debian13`, `ubuntu-2204`, `ubuntu-2404`, `centos9`, `centos10`.
-GitHub Actions runs the same scenarios across all six images on every push and
-pull request.
+`site-to-site-xfrm` needs XFRM interfaces in the kernel of the container host (module
+`xfrm_interface`), which OrbStack lacks; a rootful podman machine works:
 
-`site-to-site-xfrm` is left out of the default local run. It needs XFRM
-interface support in the kernel of the container host (module
-`xfrm_interface`), which OrbStack's kernel does not have. A podman machine
-works:
-
-```bash
+```sh
 podman machine ssh sudo modprobe xfrm_interface
 DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')" \
   ./test-local.sh site-to-site-xfrm
 ```
 
-The machine has to be rootful (`podman machine set --rootful`).
+GitHub Actions runs `default` on all six images and every other scenario on one of them for pull
+requests (15 jobs); the weekly schedule and a manual run (`workflow_dispatch`) take the full
+matrix of 53.
+
+Check mode was run by hand with `molecule converge -- --check --diff` on a fresh and on a
+converged container (Debian 13, CentOS Stream 9, Ubuntu 24.04, Debian 12).
+
+## Not verified
+
+- A tunnel to a real AWS Site-to-Site VPN. The tests run two gateways against each other with
+  the same kind of configuration.
+- RHEL itself (the tests use CentOS Stream) and the EPEL rpm URL path on it.
+
+## Design notes
+
+- **Why the strongSwan `pki` tool and not `community.crypto`.** It ships with strongSwan, needs
+  no collection or Python library on the target, and `creates:` makes reissuing an existing CA
+  impossible by accident.
+- **Why `swanctl --load-all` instead of a restart.** A restart drops every established tunnel; a
+  site-to-site link then waits for DPD or a new trigger to come back.
+- **Why the plugin check at the end of the run.** A connection whose EAP method has no plugin is
+  accepted by swanctl and only fails when a peer tries to authenticate, typically long after the
+  deployment.
 
 ## License
 
-BSD 2-clause "Simplified" license
-
-## Authors
-
-Vitaly Yakovenko, Hybridadmin, freezippo
+BSD 2-clause "Simplified" license. Authors: Vitaly Yakovenko, Hybridadmin, freezippo.

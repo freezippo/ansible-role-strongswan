@@ -1,0 +1,105 @@
+---
+# Imported only when strongswan_install_from_source is on.
+
+# Decides whether to build at all: an interrupted build leaves no matching
+# binary behind, so the next run picks it up again, and a bumped
+# strongswan_from_source_version triggers an upgrade.
+- name: Build | Read the installed strongSwan version
+  ansible.builtin.command: /usr/sbin/swanctl --version
+  register: strongswan_installed_version
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# mariadb-devel is only available from CRB on EL.
+- name: Build | Install the dnf config-manager plugin
+  ansible.builtin.dnf:
+    name: dnf-plugins-core
+    state: present
+  when:
+    - strongswan_from_source_version not in strongswan_installed_version.stdout
+    - ansible_facts['os_family'] == "RedHat"
+    - strongswan_crb_enable | bool
+
+- name: Build | Enable the CRB repository
+  community.general.dnf_config_manager:
+    name: crb
+    state: enabled
+  when:
+    - strongswan_from_source_version not in strongswan_installed_version.stdout
+    - ansible_facts['os_family'] == "RedHat"
+    - strongswan_crb_enable | bool
+
+# Shared condition: everything below only runs when the installed version is
+# not the requested one.
+- name: Build | Build and install the requested release
+  when: strongswan_from_source_version not in strongswan_installed_version.stdout
+  block:
+    - name: Build | Install the build dependencies
+      ansible.builtin.package:
+        name: "{{ strongswan_build_packages }}"
+        state: present
+
+    - name: Build | Create the build directory
+      ansible.builtin.file:
+        path: "{{ strongswan_temporary_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    # Fetched and unpacked separately: unarchive has no checksum parameter, so
+    # get_url verifies the archive before it is unpacked and built as root.
+    # download.strongswan.org can take longer than the 10 second default to
+    # answer the TLS handshake, so the timeout is longer and the retries wait.
+    - name: Build | Download the release archive
+      ansible.builtin.get_url:
+        url: "https://download.strongswan.org/strongswan-{{ strongswan_from_source_version }}.tar.gz"
+        dest: "{{ strongswan_source_dir }}.tar.gz"
+        checksum: "{{ strongswan_from_source_checksum }}"
+        owner: root
+        group: root
+        mode: '0600'
+        timeout: 60
+      register: strongswan_archive_download
+      until: strongswan_archive_download is succeeded
+      retries: 3
+      delay: 15
+
+    - name: Build | Unpack the release archive
+      ansible.builtin.unarchive:
+        src: "{{ strongswan_source_dir }}.tar.gz"
+        dest: "{{ strongswan_temporary_directory }}"
+        remote_src: true
+        creates: "{{ strongswan_source_dir }}/configure"
+      when: not ansible_check_mode or strongswan_archive_download is not changed
+
+    - name: Build | Configure the build
+      ansible.builtin.command:
+        cmd: "./configure {{ strongswan_build_cmd }}"
+        chdir: "{{ strongswan_source_dir }}"
+        creates: "{{ strongswan_source_dir }}/Makefile"
+      when: not ansible_check_mode
+
+    - name: Build | Compile
+      community.general.make:
+        chdir: "{{ strongswan_source_dir }}"
+        jobs: "{{ ansible_facts['processor_vcpus'] | default(1) }}"
+      when: not ansible_check_mode
+
+    - name: Build | Install the build
+      community.general.make:
+        chdir: "{{ strongswan_source_dir }}"
+        target: install
+      register: strongswan_source_install
+      notify:
+        - Restart strongswan
+      when: not ansible_check_mode
+
+    # Reported in check mode instead of the build steps above, which act on a
+    # tree that check mode did not unpack.
+    - name: Build | Report the build check mode skipped
+      ansible.builtin.debug:
+        msg: "would build and install strongSwan {{ strongswan_from_source_version }}"
+      changed_when: true
+      when: ansible_check_mode

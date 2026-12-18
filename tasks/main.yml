@@ -1,80 +1,50 @@
 ---
-- name: Validate role configuration
-  ansible.builtin.include_tasks:
-    file: validate.yml
-    apply:
-      tags: always
-  tags:
-    - always
+# Tags exist for the parts that run on their own (--tags strongswan_config,
+# for example). The variables and the preflight carry every one of them,
+# since each part needs both; "always" would drag them into the tag
+# selections of every other role in the play.
 
 # Prefixed filename on purpose: a bare "Debian.yml"/"RedHat.yml" in vars/ is
 # also matched by other roles' with_first_found OS lookups (geerlingguy.certbot
 # does exactly this), which would feed them this role's variables instead of
 # their own.
-- name: Load OS family specific variables
+- name: Main | Load the layout of the distribution packages
   ansible.builtin.include_vars: "os-{{ ansible_facts['os_family'] }}.yml"
-  tags:
-    - always
+  tags: [strongswan_install, strongswan_config, strongswan_firewall, strongswan_download_cert, strongswan_upload_cert]
 
-- name: Load the source build layout
+- name: Main | Load the layout of a source build
   ansible.builtin.include_vars: source.yml
   when: strongswan_install_from_source | bool
-  tags:
-    - always
+  tags: [strongswan_install, strongswan_config, strongswan_firewall, strongswan_download_cert, strongswan_upload_cert]
 
-# include_tasks is dynamic: a tag on the include alone selects the include but
-# none of the tasks inside it, so every tag is repeated under "apply".
-- name: Include installation tasks
-  ansible.builtin.include_tasks:
-    file: install.yml
-    apply:
-      tags: strongswan-install
-  tags: strongswan-install
+- name: Main | Check the inputs
+  ansible.builtin.import_tasks: preflight.yml
+  tags: [strongswan_install, strongswan_config, strongswan_firewall, strongswan_download_cert, strongswan_upload_cert]
 
-- name: Create swanctl directory layout
-  ansible.builtin.include_tasks:
-    file: directories.yml
-    apply:
-      tags: strongswan-install
-  tags: strongswan-install
+- name: Main | Install strongSwan from the distribution packages
+  ansible.builtin.import_tasks: install.yml
+  tags: [strongswan_install]
 
-- name: Include SSL certificates tasks
-  ansible.builtin.include_tasks:
-    file: ssl-certs.yml
-    apply:
-      tags: strongswan-install
-  tags: strongswan-install
+- name: Main | Build and install strongSwan from source
+  ansible.builtin.import_tasks: build.yml
+  when: strongswan_install_from_source | bool
+  tags: [strongswan_install]
 
-- name: Include firewall configuration tasks
-  ansible.builtin.include_tasks:
-    file: firewall.yml
-    apply:
-      tags: strongswan-firewall
-  tags: strongswan-firewall
+- name: Main | Set up the certificates
+  ansible.builtin.import_tasks: certificates.yml
+  tags: [strongswan_install]
+
+- name: Main | Open the firewall
+  ansible.builtin.import_tasks: firewall.yml
   when: strongswan_firewalld_enable | bool
+  tags: [strongswan_firewall]
 
 # Both halves of the server -> controller -> client round trip are gated on
-# their own switch only: the certificates are fetched from the server, so
-# tying the download to strongswan_client made it unreachable there.
-- name: Include download certificate tasks
-  ansible.builtin.include_tasks:
-    file: download-cert.yml
-    apply:
-      tags: strongswan-download-cert
-  tags: strongswan-download-cert
-  when: strongswan_download_cert | bool
+# their own switch: the certificates are fetched from the server and pushed to
+# the clients.
+- name: Main | Move the certificates between server and clients
+  ansible.builtin.import_tasks: transfer.yml
 
-- name: Include upload certificate tasks
-  ansible.builtin.include_tasks:
-    file: upload-cert.yml
-    apply:
-      tags: strongswan-upload-cert
-  tags: strongswan-upload-cert
-  when: strongswan_upload_cert | bool
-
-- name: Include configuration tasks
-  ansible.builtin.include_tasks:
-    file: config.yml
-    apply:
-      tags: strongswan-config
-  tags: strongswan-config
+- name: Main | Configure and start strongSwan
+  ansible.builtin.import_tasks: config.yml
+  tags: [strongswan_config]

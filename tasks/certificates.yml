@@ -1,0 +1,205 @@
+---
+# 1. Let's Encrypt: certbot obtains the certificate, the role links it in.
+
+- name: Certificates | Obtain the certificate with certbot
+  ansible.builtin.include_role:
+    name: geerlingguy.certbot
+  when: strongswan_letsencrypt_enable | bool
+
+- name: Certificates | Read the Let's Encrypt certificate directories
+  ansible.builtin.find:
+    paths: /etc/letsencrypt/live
+    recurse: false
+    file_type: directory
+  register: strongswan_letsencrypt_dirs
+  when: strongswan_letsencrypt_enable | bool
+
+# find() gives no ordering guarantee, so an unsorted files[0] would pick an
+# arbitrary domain on a host holding several certificates. The configured
+# domain wins, otherwise the first one in sorted order.
+- name: Certificates | Pick the Let's Encrypt certificate directory
+  ansible.builtin.set_fact:
+    strongswan_letsencrypt_dir: >-
+      {{ ('/etc/letsencrypt/live/' ~ strongswan_letsencrypt_domain)
+         if strongswan_letsencrypt_domain | length > 0
+         else (strongswan_letsencrypt_dirs.files | map(attribute='path') | sort | first | default('')) }}
+  when: strongswan_letsencrypt_enable | bool
+
+- name: Certificates | Read the Let's Encrypt certificate
+  ansible.builtin.stat:
+    path: "{{ strongswan_letsencrypt_dir }}/cert.pem"
+  register: strongswan_letsencrypt_cert
+  when:
+    - strongswan_letsencrypt_enable | bool
+    - strongswan_letsencrypt_dir | length > 0
+
+- name: Certificates | Assert the Let's Encrypt certificate exists
+  ansible.builtin.assert:
+    that:
+      - strongswan_letsencrypt_dir | length > 0
+      - strongswan_letsencrypt_cert.stat.exists
+    fail_msg: >-
+      no certificate at {{ strongswan_letsencrypt_dir | default('/etc/letsencrypt/live/<none>') }}/cert.pem.
+      Let certbot obtain it first (certbot_create_if_missing: true, or certbot certonly
+      --standalone -d <domain>), or point strongswan_letsencrypt_domain
+      ('{{ strongswan_letsencrypt_domain }}') at an existing directory
+    quiet: true
+  when: strongswan_letsencrypt_enable | bool
+
+# The x509/x509ca/private directories live under the swanctl root, not under
+# conf.d, which only holds the .conf snippets. The links stay inside live/ so
+# certbot renewals are picked up.
+- name: Certificates | Link the Let's Encrypt certificate into swanctl
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    state: link
+  loop:
+    - src: "{{ strongswan_letsencrypt_dir }}/chain.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+    - src: "{{ strongswan_letsencrypt_dir }}/fullchain.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"
+    - src: "{{ strongswan_letsencrypt_dir }}/privkey.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/private/server-key.pem"
+  loop_control:
+    label: "{{ item.dest }}"
+  notify:
+    - Restart strongswan
+  when:
+    - strongswan_letsencrypt_enable | bool
+    - not strongswan_check_mode_fresh
+
+# 2. Self-signed PKI. The strongSwan pki tool is used instead of
+# community.crypto: it ships with strongSwan, needs no collection or python
+# library on the target, and "creates" guarantees an existing CA is never
+# reissued, which would break the trust of every client already deployed.
+
+- name: Certificates | Create the PKI directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "{{ strongswan_pki_dir }}"
+      mode: "0755"
+    # The keys are written by shell redirection, which obeys the umask, so the
+    # directory itself denies everyone but root.
+    - path: "{{ strongswan_pki_dir }}/private"
+      mode: "0700"
+    - path: "{{ strongswan_pki_dir }}/cacerts"
+      mode: "0755"
+    - path: "{{ strongswan_pki_dir }}/certs"
+      mode: "0755"
+  loop_control:
+    label: "{{ item.path }}"
+  when: strongswan_generate_pki | bool
+
+- name: Certificates | Generate the CA and server private keys
+  ansible.builtin.shell: |
+    set -o pipefail
+    umask 077
+    {{ strongswan_pki_cmd }} --gen --type rsa --size {{ strongswan_pki_key_size }} --outform pem > {{ item | quote }}
+  args:
+    executable: /bin/bash
+    creates: "{{ item }}"
+  loop:
+    - "{{ strongswan_pki_dir }}/private/ca-key.pem"
+    - "{{ strongswan_pki_dir }}/private/server-key.pem"
+  register: strongswan_pki_keys
+  when:
+    - strongswan_generate_pki | bool
+    - not strongswan_check_mode_fresh
+
+- name: Certificates | Create the root certificate authority
+  ansible.builtin.shell: |
+    set -o pipefail
+    {{ strongswan_pki_cmd }} --self --ca --lifetime {{ strongswan_pki_ca_lifetime }} \
+      --in {{ strongswan_pki_dir }}/private/ca-key.pem --type rsa \
+      --dn {{ strongswan_pki_ca_dn | quote }} --outform pem \
+      > {{ strongswan_pki_dir }}/cacerts/ca-cert.pem
+  args:
+    executable: /bin/bash
+    creates: "{{ strongswan_pki_dir }}/cacerts/ca-cert.pem"
+  register: strongswan_pki_ca
+  when:
+    - strongswan_generate_pki | bool
+    - not strongswan_check_mode_fresh
+
+- name: Certificates | Sign the server certificate
+  ansible.builtin.shell: |
+    set -o pipefail
+    {{ strongswan_pki_cmd }} --pub --in {{ strongswan_pki_dir }}/private/server-key.pem --type rsa \
+      | {{ strongswan_pki_cmd }} --issue --lifetime {{ strongswan_pki_server_lifetime }} \
+          --cacert {{ strongswan_pki_dir }}/cacerts/ca-cert.pem \
+          --cakey {{ strongswan_pki_dir }}/private/ca-key.pem \
+          --dn {{ ('CN=' ~ strongswan_pki_server_cn) | quote }} \
+          {% for san in strongswan_pki_server_sans %}--san {{ san | quote }} {% endfor %}\
+          --flag serverAuth --flag ikeIntermediate --outform pem \
+      > {{ strongswan_pki_dir }}/certs/server-cert.pem
+  args:
+    executable: /bin/bash
+    creates: "{{ strongswan_pki_dir }}/certs/server-cert.pem"
+  register: strongswan_pki_server_cert
+  when:
+    - strongswan_generate_pki | bool
+    - not strongswan_check_mode_fresh
+
+# A key created by an earlier version of this role got its mode from the
+# default umask (commonly 0644), so the mode is enforced on every run. In
+# check mode the files may only exist in the plan above (changed), or not even
+# there when strongSwan itself is not installed yet (skipped).
+- name: Certificates | Restrict the private keys to root
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: root
+    mode: '0600'
+  loop:
+    - "{{ strongswan_pki_dir }}/private/ca-key.pem"
+    - "{{ strongswan_pki_dir }}/private/server-key.pem"
+  when:
+    - strongswan_generate_pki | bool
+    - not ansible_check_mode or strongswan_pki_keys is not skipped and strongswan_pki_keys is not changed
+
+- name: Certificates | Make the certificates world-readable
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - "{{ strongswan_pki_dir }}/cacerts/ca-cert.pem"
+    - "{{ strongswan_pki_dir }}/certs/server-cert.pem"
+  when:
+    - strongswan_generate_pki | bool
+    - >-
+      not ansible_check_mode
+      or (strongswan_pki_ca is not skipped and strongswan_pki_ca is not changed
+          and strongswan_pki_server_cert is not changed)
+
+- name: Certificates | Link the generated certificates into swanctl
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    state: link
+  loop:
+    - src: "{{ strongswan_pki_dir }}/private/server-key.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/private/server-key.pem"
+    - src: "{{ strongswan_pki_dir }}/certs/server-cert.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509/cert.pem"
+    - src: "{{ strongswan_pki_dir }}/cacerts/ca-cert.pem"
+      dest: "{{ strongswan_swanctl_root_dir }}/x509ca/ca-cert.pem"
+  loop_control:
+    label: "{{ item.dest }}"
+  notify:
+    - Restart strongswan
+  when:
+    - strongswan_generate_pki | bool
+    - >-
+      not ansible_check_mode
+      or (strongswan_pki_keys is not skipped and strongswan_pki_keys is not changed
+          and strongswan_pki_server_cert is not changed)

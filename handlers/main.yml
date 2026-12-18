@@ -1,25 +1,22 @@
 ---
-# Setting SELinux to permissive takes effect immediately; the selinux module
-# only asks for a reboot when SELinux was disabled before.
-- name: Reboot
+# Only reboots when SELinux was disabled before; setting it to permissive
+# from enforcing takes effect at once.
+- name: Restart server
   ansible.builtin.reboot:
-  when: __strongswan_selinux.reboot_required | default(false)
+  when: strongswan_selinux.reboot_required | default(false)
 
-# "Swanctl restart" is the name this handler had before; kept as an alias for
-# playbooks that notify it directly.
 - name: Restart strongswan
   ansible.builtin.systemd:
     name: "{{ strongswan_swanctl_svc }}"
     state: restarted
     daemon_reload: true
-  listen: Swanctl restart
 
 # Defined after the restart on purpose: handlers run in this order, so a run
-# that needs both reloads into the freshly started daemon.
+# that needs both loads the configuration into the freshly started daemon.
 - name: Reload swanctl
   ansible.builtin.command: swanctl --load-all --clear --noprompt
   changed_when: true
 
-- name: Sysctl reload
+- name: Reload sysctl
   ansible.builtin.command: sysctl -p "{{ strongswan_sysctl_conf_file }}"
   changed_when: true

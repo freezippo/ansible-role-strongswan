@@ -1,44 +1,47 @@
 ---
-- name: Configure firewalld for strongSwan
-  when:
-    - ansible_facts['os_family'] == "RedHat"
-    - strongswan_firewalld_enable | bool
-  block:
-    - name: Ensure firewalld is installed
-      ansible.builtin.package:
-        name: firewalld
-        state: present
+# Imported only when strongswan_firewalld_enable is on; preflight already
+# failed the run on anything but the RedHat family.
 
-    - name: Ensure firewalld is running
-      ansible.builtin.systemd:
-        name: firewalld
-        state: started
-        enabled: true
+- name: Firewall | Install firewalld
+  ansible.builtin.dnf:
+    name: firewalld
+    state: present
+  register: strongswan_firewalld_install
 
-    - name: Allow IKE and NAT-T through firewall
-      ansible.posix.firewalld:
-        port: "{{ item }}"
-        permanent: true
-        state: enabled
-        immediate: true
-      loop:
-        - 500/udp
-        - 4500/udp
+- name: Firewall | Start firewalld
+  ansible.builtin.systemd:
+    name: firewalld
+    state: started
+    enabled: true
+  when: not ansible_check_mode or strongswan_firewalld_install is not changed
 
-    - name: Allow ESP and AH protocols through firewall
-      ansible.posix.firewalld:
-        rich_rule: 'rule protocol value="{{ item }}" accept'
-        permanent: true
-        state: enabled
-        immediate: true
-      loop:
-        - esp
-        - ah
+- name: Firewall | Allow IKE and NAT-T
+  ansible.posix.firewalld:
+    port: "{{ item }}"
+    permanent: true
+    state: enabled
+    immediate: true
+  loop:
+    - 500/udp
+    - 4500/udp
+  when: not ansible_check_mode or strongswan_firewalld_install is not changed
 
-    - name: Enable masquerading in firewalld
-      ansible.posix.firewalld:
-        masquerade: true
-        permanent: true
-        state: enabled
-        immediate: true
-        zone: public
+- name: Firewall | Allow ESP and AH
+  ansible.posix.firewalld:
+    rich_rule: 'rule protocol value="{{ item }}" accept'
+    permanent: true
+    state: enabled
+    immediate: true
+  loop:
+    - esp
+    - ah
+  when: not ansible_check_mode or strongswan_firewalld_install is not changed
+
+- name: Firewall | Masquerade the public zone
+  ansible.posix.firewalld:
+    masquerade: true
+    permanent: true
+    state: enabled
+    immediate: true
+    zone: public
+  when: not ansible_check_mode or strongswan_firewalld_install is not changed

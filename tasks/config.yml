@@ -1,72 +1,82 @@
 ---
-- name: Configure SELinux for RedHat systems
+# 1. Security modules
+
+# Permissive takes effect at once; the module only asks for a reboot when
+# SELinux was disabled before, and the handler only reboots then.
+- name: Config | Set SELinux to permissive
+  ansible.posix.selinux:
+    policy: targeted
+    state: permissive
+  register: strongswan_selinux
+  notify:
+    - Restart server
   when:
     - ansible_facts['os_family'] == "RedHat"
     - not strongswan_skip_apparmor_selinux | bool
-  block:
-    - name: Change to permissive value for SELinux
-      ansible.posix.selinux:
-        policy: targeted
-        state: permissive
-      register: __strongswan_selinux
-      notify:
-        - Reboot
 
-# apparmor_parser -R unloads the profile, which leaves charon running without
-# AppArmor confinement. This is a workaround for distributions whose shipped
-# profile blocks swanctl, not a fix, so it is gated behind its own variable.
-- name: Remove AppArmor confinement from charon on Debian systems
+# apparmor_parser -R unloads a profile, which leaves charon running without
+# AppArmor confinement. A workaround for distributions whose shipped profile
+# blocks swanctl, not a fix, so it sits behind its own variable.
+- name: Config | Read which strongSwan AppArmor profiles exist
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ strongswan_os_apparmor_profiles }}"
+  register: strongswan_apparmor_profiles
   when:
     - ansible_facts['os_family'] == "Debian"
     - not strongswan_skip_apparmor_selinux | bool
     - strongswan_apparmor_unload_profiles | bool
-  block:
-    - name: Check which AppArmor strongSwan profiles exist
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop: "{{ __strongswan_apparmor_profiles }}"
-      register: __strongswan_apparmor_stat
 
-    - name: Apparmor | unload the strongSwan profiles
-      ansible.builtin.command: "apparmor_parser -R {{ item.item }}"
-      changed_when: true
-      loop: "{{ __strongswan_apparmor_stat.results }}"
-      loop_control:
-        label: "{{ item.item }}"
-      when: item.stat.exists | default(false)
+- name: Config | Unload the strongSwan AppArmor profiles
+  ansible.builtin.command: "apparmor_parser -R {{ item.item }}"
+  changed_when: true
+  loop: "{{ strongswan_apparmor_profiles.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.stat.exists | default(false)
+    - not ansible_check_mode
 
-- name: Configure Strongswan strongswan.conf
+# 2. Configuration files
+
+- name: Config | Write the strongswan.conf snippet
   ansible.builtin.template:
     src: strongswan.conf.j2
     dest: "{{ strongswan_conf_file }}"
     owner: root
     group: root
     mode: '0644'
-  when: strongswan_settings is defined
+    backup: true
   notify:
     - Restart strongswan
+  when: not strongswan_check_mode_fresh
 
-# swanctl.conf carries the "secrets" section, so it is readable by root only.
-# A change is loaded into the running daemon instead of restarting it:
-# established tunnels stay up, which matters most for site-to-site links.
-- name: Configure Strongswan swanctl.conf
+# swanctl.conf carries the secrets section, so it is readable by root only.
+# A change is loaded into the running daemon instead of restarting it, so
+# established tunnels stay up, which matters most for site-to-site links. The
+# backup copy ends in "~" and is not picked up by swanctl's *.conf include.
+- name: Config | Write swanctl.conf
   ansible.builtin.template:
     src: swanctl.conf.j2
     dest: "{{ strongswan_swanctl_config_file }}"
     owner: root
     group: root
     mode: '0600'
+    backup: true
   notify:
     - Reload swanctl
+  when: not strongswan_check_mode_fresh
 
-- name: Ensure the sysctl tool is installed
+# 3. Kernel settings
+
+- name: Config | Install the sysctl tool
   ansible.builtin.package:
-    name: "{{ __strongswan_sysctl_package }}"
+    name: "{{ strongswan_os_sysctl_package }}"
     state: present
   when: strongswan_sysctl_tune | bool
 
 # Minimal images and containers do not always ship /etc/sysctl.d.
-- name: Ensure the sysctl configuration directory exists
+- name: Config | Create the sysctl configuration directory
   ansible.builtin.file:
     path: "{{ strongswan_sysctl_conf_file | dirname }}"
     state: directory
@@ -75,88 +85,97 @@
     mode: '0755'
   when: strongswan_sysctl_tune | bool
 
-- name: Configure forwarding sysctl
+- name: Config | Write the forwarding sysctl settings
   ansible.builtin.template:
     src: sysctl-conf.j2
     dest: "{{ strongswan_sysctl_conf_file }}"
     owner: root
     group: root
     mode: '0644'
+    backup: true
   notify:
-    - Sysctl reload
+    - Reload sysctl
   when: strongswan_sysctl_tune | bool
 
-- name: Ensure Strongswan service is enabled and started
+# 4. The daemon
+
+- name: Config | Enable and start strongSwan
   ansible.builtin.systemd:
     name: "{{ strongswan_swanctl_svc }}"
     state: started
     enabled: true
     daemon_reload: true
+  when: not strongswan_check_mode_fresh
 
 # The plugin check below has to see the daemon as this run leaves it, with a
 # changed strongswan.conf (and so a changed plugin list) already applied.
-- name: Apply pending configuration changes
+- name: Config | Apply the pending restarts and reloads
   ansible.builtin.meta: flush_handlers
 
-- name: Validate the authentication plugins
+# Shared condition: the check reads the running daemon, which check mode did
+# not reconfigure.
+- name: Config | Check the authentication plugins
   when:
     - strongswan_validate_auth_plugins | bool
     - not ansible_check_mode
   block:
-    - name: Read the plugins loaded by charon
+    - name: Config | Read the plugins loaded by charon
       ansible.builtin.command: swanctl --stats
-      register: __strongswan_stats
+      register: strongswan_stats
       changed_when: false
+      check_mode: false
 
-    - name: Verify the EAP plugins used by the connections are loaded
+    - name: Config | Assert the EAP plugins used by the connections are loaded
       ansible.builtin.assert:
         that:
-          - __strongswan_missing_plugins | length == 0
+          - strongswan_missing_plugins | length == 0
         fail_msg: >-
-          The connections in strongswan_swanctl_settings authenticate with
-          {{ __strongswan_missing_plugins | join(', ') }}, but charon has no
-          such plugin loaded, so these connections can never authenticate.
-          Use a method this build provides (loaded:
-          {{ __strongswan_loaded_plugins | select('match', '^eap-') | join(', ') | default('none', true) }}),
+          the connections in strongswan_swanctl_settings authenticate with
+          {{ strongswan_missing_plugins | join(', ') }}, but charon has no such plugin loaded, so
+          they can never authenticate. Use a method this build provides (loaded:
+          {{ strongswan_loaded_plugins | select('match', '^eap-') | join(', ') | default('none', true) }}),
           or install the package shipping the plugin (on Debian and Ubuntu:
-          libcharon-extauth-plugins, libcharon-extra-plugins) through
-          strongswan_packages.
+          libcharon-extauth-plugins, libcharon-extra-plugins) through strongswan_packages
         quiet: true
       vars:
-        __strongswan_loaded_plugins: >-
-          {{ (__strongswan_stats.stdout | regex_search('loaded plugins: (.*)', '\1') | default([''], true) | first).split() }}
+        strongswan_loaded_plugins: >-
+          {{ (strongswan_stats.stdout | regex_search('loaded plugins: (.*)', '\1') | default([''], true) | first).split() }}
         # Every "auth" of the local*/remote* sections of every connection.
         # Plain "eap" (a client taking whatever the server offers), psk and
         # pubkey need no dedicated plugin and are not looked at.
-        __strongswan_missing_plugins: >-
+        strongswan_missing_plugins: >-
           {{ strongswan_swanctl_settings.connections | default({}) | dict2items
              | map(attribute='value') | map('dict2items') | flatten
              | selectattr('key', 'match', '^(local|remote)')
              | map(attribute='value') | select('mapping')
              | selectattr('auth', 'defined') | map(attribute='auth')
              | select('match', '^eap-[a-z]') | unique
-             | difference(__strongswan_loaded_plugins) }}
+             | difference(strongswan_loaded_plugins) }}
 
-# NOTE: this rule lives in the running ruleset only. Use iptables-persistent,
-# firewalld or an equivalent if it has to survive a reboot.
-- name: Check whether the IPsec NAT bypass rule is present
+# 5. NAT bypass. The rule lives in the running ruleset only; persist it with
+# the firewall tooling of the host if it has to survive a reboot. There is no
+# module for an iptables rule with a policy match in the nat table.
+
+- name: Config | Read whether the IPsec NAT bypass rule is present
   ansible.builtin.command: >-
     {{ strongswan_iptables_bin }} -t nat -C POSTROUTING
     -m policy --pol ipsec --dir out -j ACCEPT
-  register: __strongswan_nat_rule
+  register: strongswan_nat_rule
   changed_when: false
   failed_when: false
+  check_mode: false
   when:
     - not strongswan_client | bool
     - strongswan_iptables_nat_fix | bool
 
-- name: Skip NAT for ipsec packets with a matching IPsec policy
+- name: Config | Exempt IPsec traffic from NAT
   ansible.builtin.command: >-
     {{ strongswan_iptables_bin }} -t nat -I POSTROUTING
     -m policy --pol ipsec --dir out -j ACCEPT
-  # Only reached when the preceding check found the rule missing.
+  # Only reached when the read above found the rule missing.
   changed_when: true
   when:
     - not strongswan_client | bool
     - strongswan_iptables_nat_fix | bool
-    - __strongswan_nat_rule.rc | default(1) != 0
+    - strongswan_nat_rule.rc | default(1) != 0
+    - not ansible_check_mode

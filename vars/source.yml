@@ -3,6 +3,6 @@
 # --prefix=/usr --sysconfdir=/etc, so it does not follow the distribution
 # package layout (most visibly on EL). Loaded after vars/os-<os_family>.yml
 # when strongswan_install_from_source is enabled.
-__strongswan_dir: "/etc/strongswan.d"
-__strongswan_swanctl_root_dir: "/etc/swanctl"
-__strongswan_pki_cmd: "/usr/bin/pki"
+strongswan_os_dir: "/etc/strongswan.d"
+strongswan_os_swanctl_root_dir: "/etc/swanctl"
+strongswan_os_pki_cmd: "/usr/bin/pki"
