@@ -37,7 +37,7 @@ fi
 
 if ! command -v molecule > /dev/null 2>&1; then
     echo "[ERROR] molecule not found. Install with:" >&2
-    echo "        pip install ansible molecule 'molecule-plugins[docker]' docker" >&2
+    echo "        pip install 'ansible-core>=2.21' molecule 'molecule-plugins[docker]' docker" >&2
     exit 1
 fi
 

@@ -30,7 +30,7 @@ jobs:
           python-version: "3.x"
 
       - name: Install test dependencies.
-        run: pip3 install ansible yamllint ansible-lint
+        run: pip3 install 'ansible-core>=2.21' yamllint ansible-lint
 
       - name: Lint code.
         run: |
@@ -87,13 +87,18 @@ jobs:
           python-version: "3.x"
 
       - name: Install test dependencies.
-        run: pip3 install ansible molecule "molecule-plugins[docker]" docker
+        run: pip3 install 'ansible-core>=2.21' molecule "molecule-plugins[docker]" docker
 
       # A container cannot load kernel modules; the route-based scenario
       # needs XFRM interfaces from the runner's kernel.
       - name: Load the XFRM interface module.
         if: matrix.scenario == 'site-to-site-xfrm'
         run: sudo modprobe xfrm_interface
+
+      # ansible-core alone does not carry the collection the docker driver
+      # creates the containers with.
+      - name: Install the docker collection.
+        run: ansible-galaxy collection install community.docker
 
       - name: Run Molecule tests.
         run: molecule test -s ${{ matrix.scenario }}
