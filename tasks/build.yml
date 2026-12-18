@@ -50,6 +50,8 @@
 
     # Fetched and unpacked separately: unarchive has no checksum parameter, so
     # get_url verifies the archive before it is unpacked and built as root.
+    # download.strongswan.org can take longer than the 10 second default to
+    # answer the TLS handshake, so the timeout is longer and the retries wait.
     - name: Build | Download the release archive
       ansible.builtin.get_url:
         url: "https://download.strongswan.org/strongswan-{{ strongswan_from_source_version }}.tar.gz"
@@ -58,9 +60,11 @@
         owner: root
         group: root
         mode: '0600'
+        timeout: 60
       register: strongswan_archive_download
       until: strongswan_archive_download is succeeded
       retries: 3
+      delay: 15
 
     - name: Build | Unpack the release archive
       ansible.builtin.unarchive:
